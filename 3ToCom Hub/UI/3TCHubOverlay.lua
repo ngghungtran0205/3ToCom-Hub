@@ -1185,8 +1185,8 @@ local function pullCollectibleToRoot(inst, root)
 			targetPart.CFrame = root.CFrame
 		end)
 		if hasFireTouch then
-			pcall(firetouchinterest, root, targetPart, 0)
-			pcall(firetouchinterest, root, targetPart, 1)
+			pcall(firetouchinterest, root, targetPart, false)
+			pcall(firetouchinterest, root, targetPart, true)
 		end
 	elseif inst:IsA("Model") then
 		pcall(inst.PivotTo, inst, root.CFrame)
@@ -2563,8 +2563,8 @@ local function touchPartForPlayer(part)
 	end
 	local moved = safeTeleport(part.CFrame + AUTO_OBBY.CHEST_TELEPORT_OFFSET)
 	if hasFireTouch then
-		pcall(firetouchinterest, root, part, 0)
-		pcall(firetouchinterest, root, part, 1)
+		pcall(firetouchinterest, root, part, false)
+		pcall(firetouchinterest, root, part, true)
 	end
 	return moved
 end
