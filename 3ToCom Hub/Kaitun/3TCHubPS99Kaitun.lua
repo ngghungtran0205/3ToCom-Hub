@@ -67,6 +67,7 @@ local DEFAULTS = {
 		["OpenCount"] = 3,
 		["FallbackLowerCount"] = true,
 		["TeleportToEgg"] = false,
+		["AutoClick"] = true,
 		["MinMoney"] = 0,
 	},
 	["AutoEnchant"] = {
@@ -226,6 +227,7 @@ if hc then
 	hc.AutoEgg.OpenCount = tonumber(cfg["AutoEgg"]["OpenCount"]) or hc.AutoEgg.OpenCount
 	hc.AutoEgg.FallbackLowerCount = cfg["AutoEgg"]["FallbackLowerCount"] and true or false
 	hc.AutoEgg.TeleportToEgg = cfg["AutoEgg"]["TeleportToEgg"] and true or false
+	hc.AutoEgg.AutoClick = cfg["AutoEgg"]["AutoClick"] and true or false
 	hc.AutoEgg.MinMoney = tonumber(cfg["AutoEgg"]["MinMoney"]) or 0
 
 	hc.AutoEnchant.AutoStart = cfg["AutoEnchant"]["Enabled"] and true or false
