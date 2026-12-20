@@ -110,7 +110,6 @@ local DEFAULTS = {
 		["AutoZone"] = true,
 		["AutoRoll"] = true,
 		["AutoFactory"] = true,
-		["ClickRollButton"] = true,
 		["DisableRollVisuals"] = true,
 		["UpgradeIds"] = { 1, 2, 3, 4, 5, 6 },
 		["MinCurrency"] = 0,
@@ -263,7 +262,6 @@ if hc then
 	hc.ChristmasRng.AutoZone = cfg["ChristmasRng"]["AutoZone"] and true or false
 	hc.ChristmasRng.AutoRoll = cfg["ChristmasRng"]["AutoRoll"] and true or false
 	hc.ChristmasRng.AutoFactory = cfg["ChristmasRng"]["AutoFactory"] and true or false
-	hc.ChristmasRng.ClickRollButton = cfg["ChristmasRng"]["ClickRollButton"] and true or false
 	hc.ChristmasRng.DisableRollVisuals = cfg["ChristmasRng"]["DisableRollVisuals"] and true or false
 	if type(cfg["ChristmasRng"]["UpgradeIds"]) == "table" then
 		hc.ChristmasRng.UpgradeIds = cfg["ChristmasRng"]["UpgradeIds"]
