@@ -171,24 +171,148 @@ local Config = {
 		ToggleKey = Enum.KeyCode.Minus,
 		Interval = 1.5,
 		UpgradeDelay = 0.2,
+		MaxBuyAllPerPass = 10,
 		RemoteName = "Instancing_InvokeCustomFromClient", -- verified
 		InstanceName = "ChristmasRng",
 		ActionName = "EW_Allocate",
-		UpgradeIds = { 1, 2, 3, 4, 5, 6 },
+		UpgradeTags = { "EventUpgrade" }, -- verified
+		UpgradeCostAttrs = { "Cost", "Price", "UpgradeCost", "Coins" },
+		UpgradeIds = { 1, 2, 3, 4, 5, 6 }, -- fallback if no tagged "EventUpgrade" slots found
+		-- ChristmasRNG Instance Zones (verified InstanceZones_RequestPurchase):
+		AutoZone = true,
+		ZoneToggleKey = Enum.KeyCode.Quote,
+		ZoneRemoteName = "InstanceZones_RequestPurchase", -- verified
+		ZoneInterval = 2.0,
+		InstanceZones = {
+			{ Index = 2, Cost = 45000 },
+		},
+		-- Peppermint Factory pet binding (verified Instancing_InvokeCustomFromClient: "ChristmasRng", "YB_Bind", stationIdx, { petUid }):
+		AutoFactory = true,
+		FactoryToggleKey = Enum.KeyCode.Slash,
+		FactoryActionName = "YB_Bind", -- verified
+		FactoryStations = { 1, 2, 3, 4 },
+		FactoryInterval = 5.0,
+		FactoryPetUids = {}, -- optional manual pet UIDs; empty = auto-read from Save.Inventory.Pet / Cache.Pets
+		-- Auto Farm all Christmas RNG pets & keep farming until event ends (from RngEgg | ChristmasRng):
+		AutoFarmAllPets = true,
+		FarmToggleKey = Enum.KeyCode.BackSlash,
+		FarmCheckInterval = 5.0,
+		KeepFarmingUntilEventEnd = true,
+		RngEggDirectoryName = "RngEgg | ChristmasRng",
+		TargetPets = {
+			"Festive Dog",
+			"Jolly Husky",
+			"Cookie Mouse",
+			"Jolly Owl",
+			"Nightcap Sloth",
+			"Gingerbread Dragon",
+			"Festive Elf",
+			"Present Dog",
+			"Candycane Kraken",
+			"Frostbite Deer",
+			"Reindeer Agony",
+			"Sleigh Cat",
+			"Baker Crocodile",
+			"Holly Hedgehog",
+			"Nice Cat",
+			"Krampus Hound",
+			"Huge Blizzard Lion",
+			"Huge Solstice Phoenix",
+			"Huge Harmony Owl",
+			"Huge Gumdrop Penguin",
+			"Huge Wishful Pegasus",
+			"Huge Enchanted Stag",
+			"Huge Plenty Fox",
+			"Titanic Arcane Aurora Cat",
+			"Titanic Arcane Miracle Cat",
+			"Gargantuan Wonderland Mammoth",
+		},
 		AutoRoll = true,
 		RollToggleKey = Enum.KeyCode.Semicolon,
 		RollRemoteName = "QW_Tick", -- verified
+		ClickRollButton = true, -- also triggers the in-game "Roll!" GuiButton alongside QW_Tick
 		RollInterval = 0.25,
 		DisableRollVisuals = true,
-		RollVisualKeywords = { "roll", "rngroll", "auraroll", "cutscene", "eggopen", "hatch", "spinner" },
-		EventCurrencyKeywords = { "christmas", "gingerbread", "snowflake", "candy", "event", "rng" },
+		RollVisualKeywords = { "cutscene", "eggopen", "hatch", "animation", "spinner", "rngroll", "auraroll" },
+		EventCurrencyKeywords = { "christmasrngcoins", "christmas", "gingerbread", "snowflake", "candy", "event", "rng" },
 		MinCurrency = 0,
+		Debug = false,
+	},
+	EventPass = {
+		AutoStart = true,
+		ToggleKey = Enum.KeyCode.Comma,
+		Interval = 3.0,
+		BuyDelay = 0.2,
+		Tags = { "EventPasses" }, -- verified
+		PassNames = { "Winter 2026" },
+		GetRemoteName = "EventPass_Get", -- verified
+		BuyRemoteName = "EventPass_Buy", -- verified
+		-- Known currency-bought items (strictly skips any Robux items):
+		Items = {
+			{
+				Pass = "Winter 2026",
+				Id = "w2_coins10k",
+				Side = "E",
+				Cost = {
+					A = 10000,
+					S = "E",
+					T = 1,
+					C = "Currency",
+					I = "ChristmasRngCoins",
+				},
+			},
+		},
+		Debug = false,
+	},
+	AutoDailyQuest = {
+		AutoStart = true,
+		ToggleKey = Enum.KeyCode.Period,
+		Interval = 5.0, -- seconds between daily quest progression & claim checks
+		RequiredZone = 29,
+		-- Unverified claim remote: leave nil until confirmed via RemoteSpy (also clicks visible Daily Quest "Claim" button)
+		ClaimRemoteName = nil,
+		Debug = false,
+	},
+	AutoRank = {
+		AutoStart = true,
+		ToggleKey = Enum.KeyCode.F7,
+		Interval = 4.0, -- seconds between rank progress & reward claim checks
+		Tags = { "Ranks" }, -- verified
+		StartRank = 1,
+		TargetRank = nil, -- nil = auto-detect max rank from "Ranks" tag / __DIRECTORY.Ranks
+		-- Unverified claim remote: leave nil until confirmed via RemoteSpy (clicks visible Rank "Claim" buttons otherwise)
+		ClaimRemoteName = nil,
+		Debug = false,
+	},
+	AutoRebirth = {
+		AutoStart = true,
+		ToggleKey = Enum.KeyCode.F8,
+		Interval = 4.0, -- seconds between rebirth eligibility checks
+		Tags = { "Rebirth" }, -- verified
+		TargetRebirth = nil, -- nil = auto-detect max rebirth from "Rebirth" tag / __DIRECTORY.Rebirths
+		-- Unverified rebirth remote: leave nil until confirmed via RemoteSpy (touches tagged "Rebirth" shrine & clicks confirm otherwise)
+		RemoteName = nil,
+		TouchShrine = true,
+		ClickConfirmButton = true,
+		Debug = false,
+	},
+	AutoEquipBest = {
+		AutoStart = true,
+		ToggleKey = Enum.KeyCode.P,
+		Interval = 5.0, -- seconds between equip-best checks
+		Cooldown = 3.0, -- minimum seconds between equip-best triggers
+		-- Unverified remote name: leave nil until confirmed with RemoteSpy (clicks in-game "Equip Best" button otherwise)
+		RemoteName = nil,
+		ButtonKeywords = { "equip best", "equipbest" },
 		Debug = false,
 	},
 	NewbieFlow = {
 		AutoStart = true,
 		ToggleKey = Enum.KeyCode.F6,
 		CheckInterval = 1.5,
+		AutoPickStarterPet = true,
+		StarterPet = "Cat", -- e.g. "Cat" or "Dog"
+		PickStarterPetRemoteName = "Pick Starter Pets", -- verified
 		StarterEgg = "Cracked Egg",
 		StarterEggHatches = 3,
 		StarterZones = { "Colorful Forest" },
@@ -249,6 +373,13 @@ local Cache = {
 	Hoverboards = {}, -- Instance -> boardName
 	InstanceChests = {}, -- Instance -> { chestId, instanceName }
 	ClaimedChests = {}, -- "instance::chestId" -> timestamp
+	EventUpgrades = {}, -- Instance -> slotNumber
+	PurchasedInstanceZones = {}, -- "instance::zoneIdx" -> true
+	BoundFactoryStations = {}, -- stationIndex -> petUid
+	EventPasses = {}, -- Instance -> passName
+	PurchasedPassItems = {}, -- "pass::itemId" -> true
+	Ranks = {}, -- Instance -> rankNumber
+	Rebirths = {}, -- Instance -> rebirthNumber
 	SuppressedGuis = {}, -- Instance -> original Enabled/Visible
 }
 
@@ -355,6 +486,38 @@ function Util.touchPart(part, offset)
 	local moved = Util.safeTeleport(part.CFrame + (offset or Vector3.new(0, 4, 0)))
 	Util.fireTouch(root, part)
 	return moved
+end
+
+function Util.clickGuiButton(btn)
+	if not btn or not btn.Parent or not btn:IsA("GuiButton") then
+		return false
+	end
+	local fired = false
+	if typeof(firesignal) == "function" then
+		if pcall(firesignal, btn.Activated) then
+			fired = true
+		end
+		if pcall(firesignal, btn.MouseButton1Click) then
+			fired = true
+		end
+	end
+	if not fired and typeof(getconnections) == "function" then
+		for _, signal in { btn.Activated, btn.MouseButton1Click } do
+			local ok, conns = pcall(getconnections, signal)
+			if ok and type(conns) == "table" then
+				for _, conn in conns do
+					if typeof(conn.Fire) == "function" then
+						pcall(conn.Fire, conn)
+						fired = true
+					elseif typeof(conn.Function) == "function" then
+						pcall(conn.Function)
+						fired = true
+					end
+				end
+			end
+		end
+	end
+	return fired
 end
 
 function Util.getNetwork(timeout)
@@ -2318,15 +2481,66 @@ do
 		return if best ~= nil then best else Currency.getMoney()
 	end
 
-	local function hasEnoughEventCurrency()
+	local function hasEnoughEventCurrency(requiredCost)
 		local val = ChristmasRng.getCurrency()
+		local threshold = math.max(tonumber(requiredCost) or 0, tonumber(cfg.MinCurrency) or 0)
 		if val ~= nil then
-			return (if cfg.MinCurrency > 0 then val >= cfg.MinCurrency else val > 0), val
+			return (if threshold > 0 then val >= threshold else val > 0), val
 		end
 		return true, nil
 	end
 
-	function ChristmasRng.upgradeOnce(upgradeId)
+	local function registerEventUpgrade(inst)
+		if not inst or not inst.Parent then
+			return
+		end
+		local slot = tonumber(inst:GetAttribute("Id") or inst:GetAttribute("ID") or inst:GetAttribute("UpgradeId") or inst:GetAttribute("Index") or inst.Name:match("%d+"))
+		if slot then
+			Cache.EventUpgrades[inst] = slot
+		end
+	end
+
+	function ChristmasRng.initUpgradeWatchers()
+		if State.Watchers.EventUpgrade then
+			return
+		end
+		State.Watchers.EventUpgrade = true
+		Util.watchTags(cfg.UpgradeTags, registerEventUpgrade, function(i)
+			Cache.EventUpgrades[i] = nil
+		end)
+	end
+
+	local function getUpgradeTargets()
+		ChristmasRng.initUpgradeWatchers()
+		local bySlot = {}
+		local list = {}
+
+		for inst, slot in Cache.EventUpgrades do
+			if not inst or inst.Parent == nil then
+				Cache.EventUpgrades[inst] = nil
+			elseif not bySlot[slot] then
+				bySlot[slot] = true
+				table.insert(list, { slot = slot, cost = Currency.readCost(inst, cfg.UpgradeCostAttrs) })
+			end
+		end
+
+		if #list == 0 then
+			for _, id in cfg.UpgradeIds do
+				local slot = tonumber(id)
+				if slot then
+					table.insert(list, { slot = slot, cost = nil })
+				end
+			end
+		end
+
+		table.sort(list, function(a, b)
+			local ca, cb = a.cost or math.huge, b.cost or math.huge
+			return if ca ~= cb then ca < cb else a.slot < b.slot
+		end)
+		return list
+	end
+
+	function ChristmasRng.upgradeOnce(upgradeId, knownCost)
 		if State.Destroyed then
 			return false, "destroyed"
 		end
@@ -2334,7 +2548,7 @@ do
 		if not slot then
 			return false, "invalid upgradeId"
 		end
-		local canAfford, val = hasEnoughEventCurrency()
+		local canAfford, val = hasEnoughEventCurrency(knownCost)
 		if not canAfford then
 			return false, "not enough currency"
 		end
@@ -2343,7 +2557,7 @@ do
 			return false, "Instancing_InvokeCustomFromClient missing"
 		end
 		local ok, res = Util.callRemote(remote, cfg.InstanceName, cfg.ActionName, slot)
-		Util.log(cfg.Debug, "[AutoChristmasRng]", "allocate", slot, "| currency:", val, "| ok:", ok, "| res:", res)
+		Util.log(cfg.Debug, "[AutoChristmasRng]", "allocate", slot, "| currency:", val, "| cost:", knownCost, "| ok:", ok, "| res:", res)
 		return ok, res
 	end
 
@@ -2355,6 +2569,7 @@ do
 
 	ChristmasRng.UpgradeWorker = Util.createWorker("AutoChristmasRng", function(worker)
 		Currency.initWatchers()
+		ChristmasRng.initUpgradeWatchers()
 		if not Util.getRemote(cfg.RemoteName, 10) then
 			if not State.Destroyed then
 				warn("[AutoChristmasRng] Instancing_InvokeCustomFromClient missing — disabled.")
@@ -2364,14 +2579,23 @@ do
 		end
 		print("[AutoChristmasRng] loaded | toggle:", cfg.ToggleKey.Name)
 		while not State.Destroyed and worker.Running do
-			if hasEnoughEventCurrency() then
-				for i, id in cfg.UpgradeIds do
-					if State.Destroyed or not worker.Running then
+			if hasEnoughEventCurrency(0) then
+				local targets = getUpgradeTargets()
+				local bought = 0
+				for _, entry in targets do
+					if State.Destroyed or not worker.Running or bought >= cfg.MaxBuyAllPerPass then
 						break
 					end
-					ChristmasRng.upgradeOnce(id)
-					if i < #cfg.UpgradeIds and cfg.UpgradeDelay > 0 then
-						task.wait(cfg.UpgradeDelay)
+					-- Keep buying while affordable and server accepts (buy-all)
+					while not State.Destroyed and worker.Running and bought < cfg.MaxBuyAllPerPass do
+						local ok, res = ChristmasRng.upgradeOnce(entry.slot, entry.cost)
+						bought += 1
+						if cfg.UpgradeDelay > 0 then
+							task.wait(cfg.UpgradeDelay)
+						end
+						if not ok or res == false or res == nil then
+							break
+						end
 					end
 				end
 			end
@@ -2491,37 +2715,1251 @@ do
 		end
 	end
 
+	function ChristmasRng.findRollButton()
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return nil
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				local nameLower = desc.Name:lower()
+				if nameLower == "roll" or nameLower == "rollbutton" or nameLower == "rollbtn" then
+					return desc
+				end
+				if desc:IsA("TextButton") then
+					local txt = desc.Text:lower():gsub("%s+", "")
+					if txt == "roll!" or txt == "roll" then
+						return desc
+					end
+				end
+				for _, child in desc:GetChildren() do
+					if child:IsA("TextLabel") then
+						local txt = child.Text:lower():gsub("%s+", "")
+						if txt == "roll!" or txt == "roll" then
+							return desc
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function ChristmasRng.clickRollButton()
+		local btn = ChristmasRng.findRollButton()
+		if btn then
+			return Util.clickGuiButton(btn)
+		end
+		return false
+	end
+
 	function ChristmasRng.rollOnce()
 		if State.Destroyed then
 			return false, "destroyed"
 		end
-		local remote = Util.getRemote(cfg.RollRemoteName, 10)
-		if not remote then
-			return false, "QW_Tick missing"
+		local clicked = if cfg.ClickRollButton then ChristmasRng.clickRollButton() else false
+		local remote = Util.getRemote(cfg.RollRemoteName, 0)
+		local okRemote, res = false, nil
+		if remote then
+			okRemote, res = Util.callRemote(remote)
 		end
-		return Util.callRemote(remote)
+		Util.log(cfg.Debug, "[AutoChristmasRoll]", "roll | clickedBtn:", clicked, "| qwTick:", okRemote, "| res:", res)
+		return (clicked or okRemote), res
 	end
 
 	ChristmasRng.RollWorker = Util.createWorker("AutoChristmasRoll", function(worker)
 		if cfg.DisableRollVisuals then
 			ChristmasRng.setVisualsDisabled(true)
 		end
-		local remote = Util.getRemote(cfg.RollRemoteName, 10)
-		if State.Destroyed or not remote then
-			if not State.Destroyed then
-				warn("[AutoChristmasRoll] QW_Tick missing — disabled.")
-			end
-			worker.Running = false
-			return
-		end
-		print("[AutoChristmasRoll] loaded | toggle:", cfg.RollToggleKey.Name, "| visualsOff:", cfg.DisableRollVisuals)
+		local remote = Util.getRemote(cfg.RollRemoteName, 5)
+		local cachedRollBtn = nil
+		print("[AutoChristmasRoll] loaded | toggle:", cfg.RollToggleKey.Name, "| visualsOff:", cfg.DisableRollVisuals, "| qwTick:", remote ~= nil)
 		while not State.Destroyed and worker.Running do
-			Util.callRemote(remote)
+			if cfg.ClickRollButton then
+				if not cachedRollBtn or cachedRollBtn.Parent == nil or not cachedRollBtn.Visible then
+					cachedRollBtn = ChristmasRng.findRollButton()
+				end
+				if cachedRollBtn then
+					Util.clickGuiButton(cachedRollBtn)
+				end
+			end
+			if remote then
+				Util.callRemote(remote)
+			end
 			task.wait(cfg.RollInterval)
 		end
 	end, function()
 		if State.RollVisualsDisabled then
 			ChristmasRng.setVisualsDisabled(false)
+		end
+	end)
+
+	-- ChristmasRNG Instance Zones (InstanceZones_RequestPurchase)
+	local function getChristmasZoneCandidates()
+		local byIndex = {}
+		local list = {}
+
+		-- 1. Check any "Zone"-tagged instances inside the active ChristmasRng instance
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active then
+			local xmasActive = active:FindFirstChild(cfg.InstanceName)
+			if xmasActive then
+				for _, inst in CollectionService:GetTagged("Zone") do
+					if inst:IsDescendantOf(xmasActive) then
+						local idx = tonumber(inst:GetAttribute("ZoneNumber") or inst:GetAttribute("Index") or inst:GetAttribute("Order") or inst.Name:match("%d+"))
+						local cost = Currency.readCost(inst, Config.AutoZone.CostAttrs)
+						if idx and cost and not byIndex[idx] then
+							byIndex[idx] = true
+							table.insert(list, { Index = idx, Cost = cost })
+						end
+					end
+				end
+			end
+		end
+
+		-- 2. Include configured InstanceZones (e.g. { Index = 2, Cost = 45000 })
+		for _, entry in cfg.InstanceZones do
+			local idx = tonumber(entry.Index)
+			local cost = tonumber(entry.Cost)
+			if idx and cost and not byIndex[idx] then
+				byIndex[idx] = true
+				table.insert(list, { Index = idx, Cost = cost })
+			end
+		end
+
+		table.sort(list, function(a, b)
+			return a.Index < b.Index
+		end)
+		return list
+	end
+
+	function ChristmasRng.buyZoneOnce(zoneIndex, cost)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local idx = tonumber(zoneIndex)
+		local price = tonumber(cost)
+		if not idx or not price then
+			return false, "invalid zoneIndex or cost"
+		end
+		local key = cfg.InstanceName .. "::" .. tostring(idx)
+		if Cache.PurchasedInstanceZones[key] then
+			return false, "already unlocked"
+		end
+		local canAfford, val = hasEnoughEventCurrency(price)
+		if not canAfford then
+			return false, "not enough currency"
+		end
+		local remote = Util.getRemote(cfg.ZoneRemoteName, 10)
+		if not remote then
+			return false, "InstanceZones_RequestPurchase missing"
+		end
+		local ok, res = Util.callRemote(remote, cfg.InstanceName, idx, price)
+		Util.log(cfg.Debug, "[AutoChristmasZone]", "buy zone", idx, "cost", price, "| currency:", val, "| ok:", ok, "| res:", res)
+		if ok and res == true then
+			Cache.PurchasedInstanceZones[key] = true
+			print("[AutoChristmasZone] unlocked zone", idx, "in", cfg.InstanceName)
+		end
+		return ok, res
+	end
+
+	ChristmasRng.ZoneWorker = Util.createWorker("AutoChristmasZone", function(worker)
+		Currency.initWatchers()
+		if not Util.getRemote(cfg.ZoneRemoteName, 10) then
+			if not State.Destroyed then
+				warn("[AutoChristmasZone] InstanceZones_RequestPurchase missing — disabled.")
+			end
+			worker.Running = false
+			return
+		end
+		print("[AutoChristmasZone] loaded | toggle:", cfg.ZoneToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			for _, entry in getChristmasZoneCandidates() do
+				if State.Destroyed or not worker.Running then
+					break
+				end
+				local key = cfg.InstanceName .. "::" .. tostring(entry.Index)
+				if not Cache.PurchasedInstanceZones[key] then
+					local ok, res = ChristmasRng.buyZoneOnce(entry.Index, entry.Cost)
+					if not ok or res == false or res == nil then
+						break
+					end
+					task.wait(0.25)
+				end
+			end
+			task.wait(cfg.ZoneInterval)
+		end
+	end)
+
+	-- Peppermint Factory pet binding (Instancing_InvokeCustomFromClient: "ChristmasRng", "YB_Bind", stationIdx, { petUid })
+	local function collectFactoryPetUids()
+		local list, seen = {}, {}
+		if #cfg.FactoryPetUids > 0 then
+			for _, uid in cfg.FactoryPetUids do
+				local s = tostring(uid)
+				if s ~= "" and not seen[s] then
+					seen[s] = true
+					table.insert(list, s)
+				end
+			end
+			return list
+		end
+
+		-- 1. Try reading owned Pet UIDs from PS99 Save.Get().Inventory.Pet (32-char hex UIDs)
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				local inv = okGet and type(data) == "table" and data.Inventory
+				local petInv = type(inv) == "table" and inv.Pet
+				if type(petInv) == "table" then
+					for uid in petInv do
+						local s = tostring(uid)
+						if s ~= "" and not seen[s] then
+							seen[s] = true
+							table.insert(list, s)
+						end
+					end
+				end
+			end
+		end
+
+		-- 2. Fallback to Cache.Pets UIDs/IDs
+		if #list == 0 then
+			Break.initWatchers()
+			for id, inst in Cache.Pets do
+				if inst and inst.Parent then
+					local uid = inst:GetAttribute("UID") or inst:GetAttribute("Uid") or id
+					local s = tostring(uid)
+					if s ~= "" and not seen[s] then
+						seen[s] = true
+						table.insert(list, s)
+					end
+				end
+			end
+		end
+
+		return list
+	end
+
+	function ChristmasRng.bindFactoryPet(stationIndex, petUid)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local station = tonumber(stationIndex)
+		if not station then
+			return false, "invalid stationIndex"
+		end
+		local uid = petUid
+		if not uid or uid == "" then
+			local uids = collectFactoryPetUids()
+			uid = uids[((station - 1) % math.max(1, #uids)) + 1]
+		end
+		if not uid or uid == "" then
+			return false, "no pet UID found"
+		end
+		local remote = Util.getRemote(cfg.RemoteName, 10)
+		if not remote then
+			return false, "Instancing_InvokeCustomFromClient missing"
+		end
+		local ok, res = Util.callRemote(remote, cfg.InstanceName, cfg.FactoryActionName, station, { uid })
+		Util.log(cfg.Debug, "[PeppermintFactory]", "bind station", station, "pet", uid, "| ok:", ok, "| res:", res)
+		if ok and res ~= false then
+			Cache.BoundFactoryStations[station] = uid
+		end
+		return ok, res
+	end
+
+	ChristmasRng.FactoryWorker = Util.createWorker("AutoPeppermintFactory", function(worker)
+		if not Util.getRemote(cfg.RemoteName, 10) then
+			if not State.Destroyed then
+				warn("[PeppermintFactory] Instancing_InvokeCustomFromClient missing — disabled.")
+			end
+			worker.Running = false
+			return
+		end
+		print("[PeppermintFactory] loaded | toggle:", cfg.FactoryToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			local uids = collectFactoryPetUids()
+			if #uids > 0 then
+				for i, station in cfg.FactoryStations do
+					if State.Destroyed or not worker.Running then
+						break
+					end
+					if not Cache.BoundFactoryStations[station] then
+						local petUid = uids[((i - 1) % #uids) + 1]
+						if petUid then
+							ChristmasRng.bindFactoryPet(station, petUid)
+							task.wait(0.25)
+						end
+					end
+				end
+			end
+			task.wait(cfg.FactoryInterval)
+		end
+	end)
+
+	function ChristmasRng.isEventActive()
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local rngEggs = dir and dir:FindFirstChild("RngEggs")
+		if rngEggs and rngEggs:FindFirstChild(cfg.RngEggDirectoryName) then
+			return true
+		end
+		if ChristmasRng.findRollButton() ~= nil then
+			return true
+		end
+		local things = workspace:FindFirstChild("__THINGS")
+		local instances = things and things:FindFirstChild("Instances")
+		if instances and instances:FindFirstChild(cfg.InstanceName) then
+			return true
+		end
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active and active:FindFirstChild(cfg.InstanceName) then
+			return true
+		end
+		return false
+	end
+
+	function ChristmasRng.getPetProgress()
+		local targetSet, targetList = {}, {}
+		for _, petName in cfg.TargetPets do
+			if not targetSet[petName] then
+				targetSet[petName] = true
+				table.insert(targetList, petName)
+			end
+		end
+
+		-- Also check owned pets from PS99 Save.Get().Inventory.Pet
+		local ownedSet = {}
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				local inv = okGet and type(data) == "table" and data.Inventory
+				local petInv = type(inv) == "table" and inv.Pet
+				if type(petInv) == "table" then
+					for _, entry in petInv do
+						if type(entry) == "table" and type(entry.id) == "string" then
+							ownedSet[entry.id] = true
+						end
+					end
+				end
+			end
+		end
+
+		local ownedCount, missing = 0, {}
+		for _, petName in targetList do
+			if ownedSet[petName] then
+				ownedCount += 1
+			else
+				table.insert(missing, petName)
+			end
+		end
+
+		return {
+			Owned = ownedCount,
+			Total = #targetList,
+			Missing = missing,
+			AllOwned = (#targetList > 0 and ownedCount >= #targetList),
+		}
+	end
+end
+
+-- ============================================================================
+-- EVENT PASS AUTO-BUY ("EventPasses" TAG + EventPass_Get + EventPass_Buy)
+-- ============================================================================
+local EventPass = {}
+do
+	local cfg = Config.EventPass
+
+	function EventPass.initWatchers()
+		if State.Watchers.EventPass then
+			return
+		end
+		State.Watchers.EventPass = true
+		Util.watchTags(cfg.Tags, function(inst)
+			if inst and inst.Parent then
+				local name = Util.readAttrOrName(inst, { "Pass", "PassName", "Name", "Id", "ID" }, false)
+				if name then
+					Cache.EventPasses[inst] = name
+				end
+			end
+		end, function(inst)
+			Cache.EventPasses[inst] = nil
+		end)
+	end
+
+	local function getPassNames()
+		EventPass.initWatchers()
+		local seen, list = {}, {}
+		for _, name in cfg.PassNames do
+			if name and name ~= "" and not seen[name] then
+				seen[name] = true
+				table.insert(list, name)
+			end
+		end
+		for inst, name in Cache.EventPasses do
+			if not inst or inst.Parent == nil then
+				Cache.EventPasses[inst] = nil
+			elseif name and name ~= "" and not seen[name] then
+				seen[name] = true
+				table.insert(list, name)
+			end
+		end
+		return list
+	end
+
+	local function isCurrencyCost(costTbl)
+		if type(costTbl) ~= "table" then
+			return false
+		end
+		local cType = tostring(costTbl.C or costTbl.Class or ""):lower()
+		if cType == "robux" or costTbl.ProductId or costTbl.DevProduct then
+			return false
+		end
+		return (cType == "currency" or cType == "") and tonumber(costTbl.A or costTbl.Amount) ~= nil
+	end
+
+	local function hasEnoughForPassCost(costTbl)
+		if not isCurrencyCost(costTbl) then
+			return false, nil
+		end
+		local amount = tonumber(costTbl.A or costTbl.Amount) or 0
+		local currencyId = tostring(costTbl.I or costTbl.Id or ""):lower()
+		if string.find(currencyId, "christmas", 1, true) or string.find(currencyId, "event", 1, true) or string.find(currencyId, "rng", 1, true) then
+			local val = ChristmasRng.getCurrency()
+			if val == nil then
+				return true, nil
+			end
+			return val >= amount, val
+		end
+		return Currency.hasEnough(amount, 0)
+	end
+
+	function EventPass.getPassData(passName)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local remote = Util.getRemote(cfg.GetRemoteName, 10)
+		if not remote then
+			return false, "EventPass_Get missing"
+		end
+		return Util.callRemote(remote, passName or cfg.PassNames[1] or "Winter 2026")
+	end
+
+	function EventPass.buyItem(passName, itemId, side, costInfo)
+		if State.Destroyed or not passName or not itemId or not isCurrencyCost(costInfo) then
+			return false, "invalid or non-currency item"
+		end
+		local key = passName .. "::" .. tostring(itemId)
+		if Cache.PurchasedPassItems[key] then
+			return false, "already bought"
+		end
+		local canAfford, money = hasEnoughForPassCost(costInfo)
+		if not canAfford then
+			return false, "not enough currency"
+		end
+		local remote = Util.getRemote(cfg.BuyRemoteName, 10)
+		if not remote then
+			return false, "EventPass_Buy missing"
+		end
+		local ok, res = Util.callRemote(remote, passName, itemId, side or costInfo.S or "E", costInfo)
+		Util.log(cfg.Debug, "[EventPass]", "buy", passName, itemId, "| money:", money, "| cost:", costInfo.A, "| ok:", ok, "| res:", res)
+		if ok and res == true then
+			Cache.PurchasedPassItems[key] = true
+		end
+		return ok, res
+	end
+
+	local function collectDynamicPassItems(passName, data, outList, seen)
+		if type(data) ~= "table" then
+			return
+		end
+		-- Inspect nested tables for buyable currency entries with Cost table
+		for k, v in data do
+			if type(v) == "table" then
+				local itemId = v.Id or v.ItemId or (if type(k) == "string" and (v.Cost or v.Price) then k else nil)
+				local costTbl = v.Cost or v.Price
+				local alreadyOwned = v.Owned == true or v.Purchased == true or v.Claimed == true
+				if itemId and not alreadyOwned and isCurrencyCost(costTbl) then
+					local idStr = tostring(itemId)
+					if not seen[idStr] then
+						seen[idStr] = true
+						table.insert(outList, {
+							Pass = passName,
+							Id = idStr,
+							Side = v.Side or v.S or costTbl.S or "E",
+							Cost = costTbl,
+						})
+					end
+				elseif type(v) == "table" then
+					-- Recurse one level into common sections (Tiers, Items, Rewards, Shop, E, F)
+					if k == "Items" or k == "Tiers" or k == "Rewards" or k == "Shop" or k == "E" or k == "F" or type(k) == "number" then
+						collectDynamicPassItems(passName, v, outList, seen)
+					end
+				end
+			end
+		end
+	end
+
+	EventPass.Worker = Util.createWorker("AutoEventPass", function(worker)
+		EventPass.initWatchers()
+		Currency.initWatchers()
+		if not Util.getRemote(cfg.BuyRemoteName, 10) then
+			if not State.Destroyed then
+				warn("[EventPass] EventPass_Buy missing — disabled.")
+			end
+			worker.Running = false
+			return
+		end
+		print("[EventPass] loaded | toggle:", cfg.ToggleKey.Name)
+
+		while not State.Destroyed and worker.Running do
+			for _, passName in getPassNames() do
+				if State.Destroyed or not worker.Running then
+					break
+				end
+				local toBuy, seen = {}, {}
+				-- 1. Configured items for this pass
+				for _, item in cfg.Items do
+					if (item.Pass == nil or item.Pass == passName) and item.Id and isCurrencyCost(item.Cost) then
+						seen[item.Id] = true
+						table.insert(toBuy, { Pass = passName, Id = item.Id, Side = item.Side or "E", Cost = item.Cost })
+					end
+				end
+				-- 2. Live server items from EventPass_Get
+				local okGet, passData = EventPass.getPassData(passName)
+				if okGet and type(passData) == "table" then
+					collectDynamicPassItems(passName, passData, toBuy, seen)
+				end
+
+				-- Sort cheapest first and buy all affordable
+				table.sort(toBuy, function(a, b)
+					return (tonumber(a.Cost.A) or math.huge) < (tonumber(b.Cost.A) or math.huge)
+				end)
+
+				for _, item in toBuy do
+					if State.Destroyed or not worker.Running then
+						break
+					end
+					local ok = EventPass.buyItem(item.Pass, item.Id, item.Side, item.Cost)
+					if ok and cfg.BuyDelay > 0 then
+						task.wait(cfg.BuyDelay)
+					end
+				end
+			end
+			task.wait(cfg.Interval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- AUTO EQUIP BEST PET
+-- ============================================================================
+local EquipBest = {}
+do
+	local cfg = Config.AutoEquipBest
+	local lastEquipTime = 0
+
+	local function findEquipBestButton()
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return nil
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and not desc:IsDescendantOf(UI.ScreenGui) then
+				local nameLower = desc.Name:lower()
+				for _, kw in cfg.ButtonKeywords do
+					if string.find(nameLower, kw, 1, true) then
+						return desc
+					end
+				end
+				if desc:IsA("TextButton") then
+					local txt = desc.Text:lower()
+					for _, kw in cfg.ButtonKeywords do
+						if string.find(txt, kw, 1, true) then
+							return desc
+						end
+					end
+				end
+				for _, child in desc:GetChildren() do
+					if child:IsA("TextLabel") then
+						local txt = child.Text:lower()
+						for _, kw in cfg.ButtonKeywords do
+							if string.find(txt, kw, 1, true) then
+								return desc
+							end
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function EquipBest.equipNow(force)
+		if State.Destroyed then
+			return false
+		end
+		local now = os.clock()
+		if not force and (now - lastEquipTime) < cfg.Cooldown then
+			return false
+		end
+
+		if cfg.RemoteName then
+			local remote = Util.getRemote(cfg.RemoteName, 0)
+			if remote then
+				lastEquipTime = now
+				local ok, res = Util.callRemote(remote)
+				Util.log(cfg.Debug, "[AutoEquipBest]", "remote", cfg.RemoteName, "| ok:", ok, "| res:", res)
+				return ok
+			end
+		end
+
+		local btn = findEquipBestButton()
+		if btn then
+			lastEquipTime = now
+			local ok = Util.clickGuiButton(btn)
+			Util.log(cfg.Debug, "[AutoEquipBest]", "clicked", btn:GetFullName(), "| ok:", ok)
+			return ok
+		end
+		return false
+	end
+
+	EquipBest.Worker = Util.createWorker("AutoEquipBest", function(worker)
+		print("[AutoEquipBest] loaded | toggle:", cfg.ToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			EquipBest.equipNow(false)
+			task.wait(cfg.Interval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- AUTO DAILY QUEST (Zone 29+ — Breakables, Diamonds, Potions, Enchants, Mini Chests, Best Egg)
+-- ============================================================================
+local DailyQuest = {}
+do
+	local cfg = Config.AutoDailyQuest
+	local lastClaimTime = 0
+
+	local function isDailyQuestAncestor(inst)
+		local cur = inst.Parent
+		while cur and cur ~= game do
+			local lower = cur.Name:lower()
+			if string.find(lower, "daily", 1, true) or string.find(lower, "quest", 1, true) then
+				return true
+			end
+			if cur:IsA("ScreenGui") then
+				break
+			end
+			cur = cur.Parent
+		end
+		return false
+	end
+
+	local function findClaimButton()
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return nil
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				if isDailyQuestAncestor(desc) then
+					local nameLower = desc.Name:lower()
+					if string.find(nameLower, "claim", 1, true) then
+						return desc
+					end
+					if desc:IsA("TextButton") and string.find(desc.Text:lower(), "claim", 1, true) then
+						return desc
+					end
+					for _, child in desc:GetChildren() do
+						if child:IsA("TextLabel") and string.find(child.Text:lower(), "claim", 1, true) then
+							return desc
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function DailyQuest.claimReward()
+		if State.Destroyed then
+			return false
+		end
+		local now = os.clock()
+		if (now - lastClaimTime) < 2.0 then
+			return false
+		end
+
+		if cfg.ClaimRemoteName then
+			local remote = Util.getRemote(cfg.ClaimRemoteName, 0)
+			if remote then
+				lastClaimTime = now
+				local ok, res = Util.callRemote(remote)
+				Util.log(cfg.Debug, "[AutoDailyQuest]", "claim remote", cfg.ClaimRemoteName, "| ok:", ok, "| res:", res)
+				if ok then
+					return true
+				end
+			end
+		end
+
+		local btn = findClaimButton()
+		if btn then
+			lastClaimTime = now
+			local ok = Util.clickGuiButton(btn)
+			Util.log(cfg.Debug, "[AutoDailyQuest]", "clicked claim", btn:GetFullName(), "| ok:", ok)
+			return ok
+		end
+		return false
+	end
+
+	DailyQuest.Worker = Util.createWorker("AutoDailyQuest", function(worker)
+		print("[AutoDailyQuest] loaded | toggle:", cfg.ToggleKey.Name, "| requiredZone:", cfg.RequiredZone)
+		-- Ensure all workers needed for the 7 daily quest goals are active:
+		-- CURRENT_BREAKABLE, DIAMOND_BREAKABLE, CURRENCY (Diamonds), COLLECT_POTION,
+		-- COLLECT_ENCHANT, BEST_MINI_CHEST, BEST_EGG
+		while not State.Destroyed and worker.Running do
+			if not Break.Worker.IsRunning() then
+				Break.Worker.Start()
+			end
+			if not Collect.Worker.IsRunning() then
+				Collect.Worker.Start()
+			end
+			if not Zone.Worker.IsRunning() then
+				Zone.Worker.Start()
+			end
+			if not Enchant.Worker.IsRunning() then
+				Enchant.Worker.Start()
+			end
+			if not Egg.Worker.IsRunning() then
+				Egg.Worker.Start()
+			end
+			if not EquipBest.Worker.IsRunning() then
+				EquipBest.Worker.Start()
+			end
+
+			DailyQuest.claimReward()
+			task.wait(cfg.Interval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- AUTO FARM CHRISTMAS RNG (ALL 26 PETS + KEEP FARMING UNTIL EVENT END)
+-- ============================================================================
+do
+	local cfg = Config.ChristmasRng
+
+	ChristmasRng.FarmWorker = Util.createWorker("AutoChristmasFarm", function(worker)
+		print("[ChristmasFarm] loaded | toggle:", cfg.FarmToggleKey.Name, "| keepUntilEventEnd:", cfg.KeepFarmingUntilEventEnd)
+		local announcedAllOwned = false
+
+		while not State.Destroyed and worker.Running do
+			if not ChristmasRng.isEventActive() then
+				print("[ChristmasFarm] Christmas RNG event ended — stopping event workers.")
+				ChristmasRng.RollWorker.Stop()
+				ChristmasRng.UpgradeWorker.Stop()
+				ChristmasRng.ZoneWorker.Stop()
+				ChristmasRng.FactoryWorker.Stop()
+				worker.Running = false
+				break
+			end
+
+			-- Keep all Christmas RNG farm workers active
+			if cfg.AutoRoll and not ChristmasRng.RollWorker.IsRunning() then
+				ChristmasRng.RollWorker.Start()
+			end
+			if cfg.AutoStart and not ChristmasRng.UpgradeWorker.IsRunning() then
+				ChristmasRng.UpgradeWorker.Start()
+			end
+			if cfg.AutoZone and not ChristmasRng.ZoneWorker.IsRunning() then
+				ChristmasRng.ZoneWorker.Start()
+			end
+			if cfg.AutoFactory and not ChristmasRng.FactoryWorker.IsRunning() then
+				ChristmasRng.FactoryWorker.Start()
+			end
+			if Config.EventPass.AutoStart and not EventPass.Worker.IsRunning() then
+				EventPass.Worker.Start()
+			end
+			if not Break.Worker.IsRunning() then
+				Break.Worker.Start()
+			end
+			if not Collect.Worker.IsRunning() then
+				Collect.Worker.Start()
+			end
+			if not EquipBest.Worker.IsRunning() then
+				EquipBest.Worker.Start()
+			end
+
+			local progress = ChristmasRng.getPetProgress()
+			if progress.AllOwned then
+				if not announcedAllOwned then
+					announcedAllOwned = true
+					if cfg.KeepFarmingUntilEventEnd then
+						print(string.format("[ChristmasFarm] Owned %d/%d Christmas RNG pets — keeping farm active until event ends!", progress.Owned, progress.Total))
+					else
+						print(string.format("[ChristmasFarm] Owned %d/%d Christmas RNG pets — target complete!", progress.Owned, progress.Total))
+					end
+				end
+				if not cfg.KeepFarmingUntilEventEnd then
+					worker.Running = false
+					break
+				end
+			else
+				Util.log(cfg.Debug, "[ChristmasFarm]", string.format("pets %d/%d | next missing: %s", progress.Owned, progress.Total, tostring(progress.Missing[1])))
+			end
+
+			task.wait(cfg.FarmCheckInterval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- AUTO COMPLETE RANK 1 TO MAX RANK ("Ranks" TAG)
+-- ============================================================================
+local Rank = {}
+do
+	local cfg = Config.AutoRank
+	local lastClaimTime = 0
+
+	local function readRankNumber(inst)
+		for _, attr in { "Rank", "RankNumber", "Number", "Index", "Tier" } do
+			local v = tonumber(inst:GetAttribute(attr))
+			if v then
+				return math.floor(v)
+			end
+		end
+		local digits = string.match(inst.Name, "%d+")
+		return if digits then tonumber(digits) else nil
+	end
+
+	function Rank.initWatchers()
+		if State.Watchers.Rank then
+			return
+		end
+		State.Watchers.Rank = true
+		for _, tag in cfg.Tags do
+			Util.watchTag(
+				tag,
+				function(inst)
+					local num = readRankNumber(inst)
+					if num then
+						Cache.Ranks[inst] = num
+					end
+				end,
+				function(inst)
+					Cache.Ranks[inst] = nil
+				end
+			)
+		end
+	end
+
+	function Rank.getCurrentRank()
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				if okGet and type(data) == "table" and tonumber(data.Rank) then
+					return math.floor(tonumber(data.Rank))
+				end
+			end
+		end
+		local lp = Players.LocalPlayer
+		local attrRank = lp and tonumber(lp:GetAttribute("Rank"))
+		return if attrRank then math.floor(attrRank) else 0
+	end
+
+	function Rank.getMaxRank()
+		Rank.initWatchers()
+		local maxR = 0
+		for inst, num in Cache.Ranks do
+			if inst and inst.Parent and num > maxR then
+				maxR = num
+			end
+		end
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local ranksFolder = dir and dir:FindFirstChild("Ranks")
+		if ranksFolder then
+			for _, child in ranksFolder:GetChildren() do
+				local digits = string.match(child.Name, "%d+")
+				local num = digits and tonumber(digits)
+				if num and num > maxR then
+					maxR = num
+				end
+			end
+		end
+		return if maxR > 0 then maxR else 33
+	end
+
+	local function isRankGuiAncestor(inst)
+		local cur = inst.Parent
+		while cur and cur ~= game do
+			if string.find(cur.Name:lower(), "rank", 1, true) then
+				return true
+			end
+			if cur:IsA("ScreenGui") then
+				break
+			end
+			cur = cur.Parent
+		end
+		return false
+	end
+
+	local function findRankClaimButton()
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return nil
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				if isRankGuiAncestor(desc) then
+					local nameLower = desc.Name:lower()
+					if string.find(nameLower, "claim", 1, true) or string.find(nameLower, "redeem", 1, true) then
+						return desc
+					end
+					if desc:IsA("TextButton") then
+						local txt = desc.Text:lower()
+						if string.find(txt, "claim", 1, true) or string.find(txt, "redeem", 1, true) then
+							return desc
+						end
+					end
+					for _, child in desc:GetChildren() do
+						if child:IsA("TextLabel") then
+							local txt = child.Text:lower()
+							if string.find(txt, "claim", 1, true) or string.find(txt, "redeem", 1, true) then
+								return desc
+							end
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function Rank.claimRewards()
+		if State.Destroyed then
+			return false
+		end
+		local now = os.clock()
+		if (now - lastClaimTime) < 1.5 then
+			return false
+		end
+		if cfg.ClaimRemoteName then
+			local remote = Util.getRemote(cfg.ClaimRemoteName, 0)
+			if remote then
+				lastClaimTime = now
+				local ok, res = Util.callRemote(remote)
+				Util.log(cfg.Debug, "[AutoRank]", "claim remote", cfg.ClaimRemoteName, "| ok:", ok, "| res:", res)
+				if ok then
+					return true
+				end
+			end
+		end
+		local btn = findRankClaimButton()
+		if btn then
+			lastClaimTime = now
+			local ok = Util.clickGuiButton(btn)
+			Util.log(cfg.Debug, "[AutoRank]", "clicked claim", btn:GetFullName(), "| ok:", ok)
+			return ok
+		end
+		return false
+	end
+
+	Rank.Worker = Util.createWorker("AutoRank", function(worker)
+		Rank.initWatchers()
+		print("[AutoRank] loaded | toggle:", cfg.ToggleKey.Name, "| maxRank:", Rank.getMaxRank())
+		local announcedMax = false
+
+		while not State.Destroyed and worker.Running do
+			local currentRank = Rank.getCurrentRank()
+			local targetRank = tonumber(cfg.TargetRank) or Rank.getMaxRank()
+
+			if currentRank >= targetRank and targetRank > 0 then
+				if not announcedMax then
+					announcedMax = true
+					print(string.format("[AutoRank] Reached Max Rank (%d/%d)!", currentRank, targetRank))
+				end
+				Rank.claimRewards()
+				task.wait(cfg.Interval * 2)
+			else
+				announcedMax = false
+				-- Keep all rank-quest progression workers active
+				if not Break.Worker.IsRunning() then Break.Worker.Start() end
+				if not Collect.Worker.IsRunning() then Collect.Worker.Start() end
+				if not Zone.Worker.IsRunning() then Zone.Worker.Start() end
+				if not Egg.Worker.IsRunning() then Egg.Worker.Start() end
+				if not Enchant.Worker.IsRunning() then Enchant.Worker.Start() end
+				if not EquipBest.Worker.IsRunning() then EquipBest.Worker.Start() end
+				Rank.claimRewards()
+				Util.log(cfg.Debug, "[AutoRank]", string.format("progress: Rank %d / %d", currentRank, targetRank))
+				task.wait(cfg.Interval)
+			end
+		end
+	end)
+end
+
+-- ============================================================================
+-- AUTO REBIRTH TO MAX ("Rebirth" TAG)
+-- ============================================================================
+local Rebirth = {}
+do
+	local cfg = Config.AutoRebirth
+	local lastAttempt = 0
+
+	local function readRebirthNumber(inst)
+		for _, attr in { "RebirthNumber", "Rebirth", "Number", "Index", "Tier" } do
+			local v = tonumber(inst:GetAttribute(attr))
+			if v then
+				return math.floor(v)
+			end
+		end
+		local digits = string.match(inst.Name, "%d+")
+		return if digits then tonumber(digits) else nil
+	end
+
+	function Rebirth.initWatchers()
+		if State.Watchers.Rebirth then
+			return
+		end
+		State.Watchers.Rebirth = true
+		for _, tag in cfg.Tags do
+			Util.watchTag(
+				tag,
+				function(inst)
+					Cache.Rebirths[inst] = readRebirthNumber(inst) or 0
+				end,
+				function(inst)
+					Cache.Rebirths[inst] = nil
+				end
+			)
+		end
+	end
+
+	function Rebirth.getDefinitions()
+		Rebirth.initWatchers()
+		local defs, maxNum = {}, 0
+
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local folder = dir and dir:FindFirstChild("Rebirths")
+		if folder then
+			for _, mod in folder:GetChildren() do
+				if mod:IsA("ModuleScript") then
+					local okReq, info = pcall(require, mod)
+					local num = (okReq and type(info) == "table" and tonumber(info.RebirthNumber))
+						or tonumber(string.match(mod.Name, "%d+"))
+					if num then
+						num = math.floor(num)
+						defs[num] = {
+							Number = num,
+							ZoneRequired = (okReq and type(info) == "table" and tonumber(info.ZoneNumberRequired)) or 0,
+							DisplayName = (okReq and type(info) == "table" and tostring(info.DisplayName)) or mod.Name,
+						}
+						if num > maxNum then
+							maxNum = num
+						end
+					end
+				end
+			end
+		end
+
+		for inst, num in Cache.Rebirths do
+			if inst and inst.Parent and num > 0 then
+				defs[num] = defs[num] or { Number = num, ZoneRequired = 0, DisplayName = inst.Name }
+				defs[num].Instance = inst
+				if num > maxNum then
+					maxNum = num
+				end
+			end
+		end
+
+		return defs, maxNum
+	end
+
+	function Rebirth.getCurrentRebirth()
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				if okGet and type(data) == "table" then
+					local r = tonumber(data.Rebirths) or tonumber(data.Rebirth)
+					if r then
+						return math.floor(r)
+					end
+				end
+			end
+		end
+		local lp = Players.LocalPlayer
+		local attrR = lp and (tonumber(lp:GetAttribute("Rebirths")) or tonumber(lp:GetAttribute("Rebirth")))
+		return if attrR then math.floor(attrR) else 0
+	end
+
+	function Rebirth.getUnlockedZoneCount()
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				if okGet and type(data) == "table" and type(data.UnlockedZones) == "table" then
+					local c = 0
+					for _ in data.UnlockedZones do
+						c += 1
+					end
+					return c
+				end
+			end
+		end
+		return nil
+	end
+
+	local function findRebirthConfirmButton()
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return nil
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				local cur = desc.Parent
+				local inRebirthGui = false
+				while cur and cur ~= game do
+					if string.find(cur.Name:lower(), "rebirth", 1, true) then
+						inRebirthGui = true
+						break
+					end
+					if cur:IsA("ScreenGui") then
+						break
+					end
+					cur = cur.Parent
+				end
+				if inRebirthGui then
+					local n = desc.Name:lower()
+					if string.find(n, "rebirth", 1, true) or string.find(n, "confirm", 1, true) or string.find(n, "yes", 1, true) then
+						return desc
+					end
+					if desc:IsA("TextButton") then
+						local t = desc.Text:lower()
+						if string.find(t, "rebirth", 1, true) or string.find(t, "confirm", 1, true) then
+							return desc
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function Rebirth.rebirthOnce(nextNum)
+		if State.Destroyed then
+			return false
+		end
+		local now = os.clock()
+		if (now - lastAttempt) < 2.0 then
+			return false
+		end
+		lastAttempt = now
+
+		if cfg.RemoteName then
+			local remote = Util.getRemote(cfg.RemoteName, 0)
+			if remote then
+				local ok, res = Util.callRemote(remote, nextNum)
+				Util.log(cfg.Debug, "[AutoRebirth]", "remote", cfg.RemoteName, nextNum, "| ok:", ok, "| res:", res)
+				if ok then
+					return true
+				end
+			end
+		end
+
+		if cfg.TouchShrine then
+			Rebirth.initWatchers()
+			local targetInst = nil
+			for inst, num in Cache.Rebirths do
+				if inst and inst.Parent then
+					if num == nextNum then
+						targetInst = inst
+						break
+					end
+					if not targetInst then
+						targetInst = inst
+					end
+				end
+			end
+			if targetInst then
+				local part = Util.getTouchPart(targetInst)
+				if part then
+					Util.touchPart(part, Vector3.new(0, 3, 0))
+					task.wait(0.35)
+				end
+			end
+		end
+
+		if cfg.ClickConfirmButton then
+			local btn = findRebirthConfirmButton()
+			if btn then
+				local ok = Util.clickGuiButton(btn)
+				Util.log(cfg.Debug, "[AutoRebirth]", "clicked confirm", btn:GetFullName(), "| ok:", ok)
+				return ok
+			end
+		end
+
+		return false
+	end
+
+	Rebirth.Worker = Util.createWorker("AutoRebirth", function(worker)
+		Rebirth.initWatchers()
+		local _, initialMax = Rebirth.getDefinitions()
+		print("[AutoRebirth] loaded | toggle:", cfg.ToggleKey.Name, "| maxRebirth:", initialMax)
+
+		while not State.Destroyed and worker.Running do
+			local defs, maxRebirth = Rebirth.getDefinitions()
+			local target = tonumber(cfg.TargetRebirth) or maxRebirth
+			local current = Rebirth.getCurrentRebirth()
+
+			if target > 0 and current >= target then
+				print(string.format("[AutoRebirth] Reached Max Rebirth (%d/%d)!", current, target))
+				worker.Running = false
+				break
+			end
+
+			local nextNum = current + 1
+			local nextDef = defs[nextNum]
+			local reqZone = (nextDef and tonumber(nextDef.ZoneRequired)) or 0
+			local unlockedCount = Rebirth.getUnlockedZoneCount()
+
+			if reqZone > 0 and unlockedCount ~= nil and unlockedCount < reqZone then
+				-- Keep unlocking zones until rebirth zone requirement is met
+				if not Zone.Worker.IsRunning() then
+					Zone.Worker.Start()
+				end
+				Util.log(cfg.Debug, "[AutoRebirth]", string.format("waiting for zone %d (currently %d) for Rebirth %d", reqZone, unlockedCount, nextNum))
+			else
+				Rebirth.rebirthOnce(nextNum)
+			end
+
+			task.wait(cfg.Interval)
 		end
 	end)
 end
@@ -2533,7 +3971,45 @@ local NewbieFlow = {}
 do
 	local cfg = Config.NewbieFlow
 
+	function NewbieFlow.isInChristmasRng()
+		local target = (cfg.ChristmasInstanceName or "ChristmasRng"):lower()
+
+		-- If the Christmas RNG "Roll!" button is on screen, we are already inside ChristmasRNG
+		if ChristmasRng.findRollButton() ~= nil then
+			return true
+		end
+
+		local lp = Players.LocalPlayer
+		if lp then
+			for _, attr in { "CurrentInstance", "Instance", "ActiveInstance" } do
+				local v = lp:GetAttribute(attr)
+				if v ~= nil and string.find(tostring(v):lower(), target, 1, true) then
+					return true
+				end
+			end
+		end
+
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active then
+			for _, child in active:GetChildren() do
+				local lower = child.Name:lower()
+				if lower == target or string.find(lower, "christmas", 1, true) then
+					return true
+				end
+			end
+		end
+
+		return false
+	end
+
 	function NewbieFlow.isNewPlayer()
+		-- Already inside ChristmasRNG -> not stuck in newbie spawn
+		if NewbieFlow.isInChristmasRng() then
+			return false
+		end
+
 		local lp = Players.LocalPlayer
 		if lp then
 			for _, attr in cfg.CompletedTutorialAttrs do
@@ -2611,34 +4087,6 @@ do
 		return false
 	end
 
-	function NewbieFlow.isInChristmasRng()
-		local target = (cfg.ChristmasInstanceName or "ChristmasRng"):lower()
-
-		local lp = Players.LocalPlayer
-		if lp then
-			for _, attr in { "CurrentInstance", "Instance", "ActiveInstance" } do
-				local v = lp:GetAttribute(attr)
-				if v ~= nil and string.find(tostring(v):lower(), target, 1, true) then
-					return true
-				end
-			end
-		end
-
-		local things = workspace:FindFirstChild("__THINGS")
-		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
-		local active = container and container:FindFirstChild("Active")
-		if active then
-			for _, child in active:GetChildren() do
-				local lower = child.Name:lower()
-				if lower == target or string.find(lower, "christmas", 1, true) then
-					return true
-				end
-			end
-		end
-
-		return false
-	end
-
 	function NewbieFlow.tryJoinChristmasRng()
 		if State.Destroyed then
 			return false
@@ -2674,8 +4122,11 @@ do
 			return
 		end
 		-- Stop ChristmasRNG event workers so they don't spam remotes or suppress UI in base world
+		ChristmasRng.FarmWorker.Stop()
 		ChristmasRng.RollWorker.Stop()
 		ChristmasRng.UpgradeWorker.Stop()
+		ChristmasRng.ZoneWorker.Stop()
+		ChristmasRng.FactoryWorker.Stop()
 		State.FarmAnchor = nil
 
 		Break.Worker.Start()
@@ -2684,6 +4135,17 @@ do
 		Egg.Worker.Start()
 		Enchant.Worker.Start()
 		Hoverboard.Worker.Start()
+		EquipBest.Worker.Start()
+		EventPass.Worker.Start()
+		if Config.AutoDailyQuest.AutoStart then
+			DailyQuest.Worker.Start()
+		end
+		if Config.AutoRank.AutoStart then
+			Rank.Worker.Start()
+		end
+		if Config.AutoRebirth.AutoStart then
+			Rebirth.Worker.Start()
+		end
 		if cfg.ClaimFreeShop then
 			FreeShop.Worker.Start()
 		end
@@ -2691,16 +4153,35 @@ do
 		print("[NewPlayerFlow] Base world farming active.")
 	end
 
+	function NewbieFlow.pickStarterPet(petName)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local chosen = petName or cfg.StarterPet or "Cat"
+		local remote = Util.getRemote(cfg.PickStarterPetRemoteName, 10)
+		if not remote then
+			return false, "Pick Starter Pets remote missing"
+		end
+		local ok, res = Util.callRemote(remote, chosen)
+		Util.log(cfg.Debug, "[NewPlayerFlow]", "pick starter pet", chosen, "| ok:", ok, "| res:", res)
+		return ok, res
+	end
+
 	NewbieFlow.Worker = Util.createWorker("NewPlayerFlow", function(worker)
 		print("[NewPlayerFlow] started | toggle:", cfg.ToggleKey.Name)
+		if cfg.AutoPickStarterPet then
+			NewbieFlow.pickStarterPet(cfg.StarterPet)
+		end
 		Break.Worker.Start()
 		Collect.Worker.Start()
 		Hoverboard.Worker.Start()
+		EquipBest.Worker.Start()
 		if cfg.ClaimFreeShop then
 			FreeShop.Worker.Start()
 		end
 
-		if NewbieFlow.isNewPlayer() then
+		-- If already inside ChristmasRNG, skip Phase 1 and start rolling/upgrading immediately
+		if not NewbieFlow.isInChristmasRng() and NewbieFlow.isNewPlayer() then
 			print("[NewPlayerFlow] Phase 1: completing newbie quests...")
 			Zone.Worker.Start()
 
@@ -2710,6 +4191,7 @@ do
 			while not State.Destroyed and worker.Running do
 				if hatches < cfg.StarterEggHatches and Egg.openOnce(cfg.StarterEgg, 1) then
 					hatches += 1
+					EquipBest.equipNow(false)
 				end
 				for _, zName in cfg.StarterZones do
 					if State.Destroyed or not worker.Running then
@@ -2744,8 +4226,26 @@ do
 			State.FarmAnchor = nil
 			ChristmasRng.RollWorker.Start()
 			ChristmasRng.UpgradeWorker.Start()
+			ChristmasRng.ZoneWorker.Start()
+			if Config.ChristmasRng.AutoFactory then
+				ChristmasRng.FactoryWorker.Start()
+			end
+			if Config.ChristmasRng.AutoFarmAllPets then
+				ChristmasRng.FarmWorker.Start()
+			end
+			EventPass.Worker.Start()
 			Break.Worker.Start()
 			Collect.Worker.Start()
+			EquipBest.Worker.Start()
+			if Config.AutoDailyQuest.AutoStart then
+				DailyQuest.Worker.Start()
+			end
+			if Config.AutoRank.AutoStart then
+				Rank.Worker.Start()
+			end
+			if Config.AutoRebirth.AutoStart then
+				Rebirth.Worker.Start()
+			end
 			FreeShop.Worker.Start()
 			print("[NewPlayerFlow] ChristmasRng grind active.")
 		elseif cfg.FallbackToBaseWorld then
@@ -2770,7 +4270,15 @@ local keyBindings = {
 	[Config.AutoEnchant.ToggleKey] = Enchant.Worker.Toggle,
 	[Config.AutoFreeShop.ToggleKey] = FreeShop.Worker.Toggle,
 	[Config.ChristmasRng.ToggleKey] = ChristmasRng.UpgradeWorker.Toggle,
+	[Config.ChristmasRng.ZoneToggleKey] = ChristmasRng.ZoneWorker.Toggle,
 	[Config.ChristmasRng.RollToggleKey] = ChristmasRng.RollWorker.Toggle,
+	[Config.ChristmasRng.FactoryToggleKey] = ChristmasRng.FactoryWorker.Toggle,
+	[Config.ChristmasRng.FarmToggleKey] = ChristmasRng.FarmWorker.Toggle,
+	[Config.EventPass.ToggleKey] = EventPass.Worker.Toggle,
+	[Config.AutoEquipBest.ToggleKey] = EquipBest.Worker.Toggle,
+	[Config.AutoDailyQuest.ToggleKey] = DailyQuest.Worker.Toggle,
+	[Config.AutoRank.ToggleKey] = Rank.Worker.Toggle,
+	[Config.AutoRebirth.ToggleKey] = Rebirth.Worker.Toggle,
 	[Config.NewbieFlow.ToggleKey] = NewbieFlow.Worker.Toggle,
 }
 
@@ -2836,7 +4344,15 @@ else
 	if Config.AutoEnchant.AutoStart then Enchant.Worker.Start() end
 	if Config.AutoFreeShop.AutoStart then FreeShop.Worker.Start() end
 	if Config.ChristmasRng.AutoStart then ChristmasRng.UpgradeWorker.Start() end
+	if Config.ChristmasRng.AutoZone then ChristmasRng.ZoneWorker.Start() end
 	if Config.ChristmasRng.AutoRoll then ChristmasRng.RollWorker.Start() end
+	if Config.ChristmasRng.AutoFactory then ChristmasRng.FactoryWorker.Start() end
+	if Config.ChristmasRng.AutoFarmAllPets then ChristmasRng.FarmWorker.Start() end
+	if Config.EventPass.AutoStart then EventPass.Worker.Start() end
+	if Config.AutoEquipBest.AutoStart then EquipBest.Worker.Start() end
+	if Config.AutoDailyQuest.AutoStart then DailyQuest.Worker.Start() end
+	if Config.AutoRank.AutoStart then Rank.Worker.Start() end
+	if Config.AutoRebirth.AutoStart then Rebirth.Worker.Start() end
 end
 
 local api = {
@@ -2918,13 +4434,75 @@ local api = {
 	UpgradeChristmasRng = ChristmasRng.upgradeOnce,
 	SetChristmasUpgrades = ChristmasRng.setUpgrades,
 
+	AutoChristmasZone = ChristmasRng.ZoneWorker.Start,
+	StopAutoChristmasZone = ChristmasRng.ZoneWorker.Stop,
+	SetAutoChristmasZone = ChristmasRng.ZoneWorker.Set,
+	ToggleAutoChristmasZone = ChristmasRng.ZoneWorker.Toggle,
+	IsAutoChristmasZoneRunning = ChristmasRng.ZoneWorker.IsRunning,
+	BuyChristmasZone = ChristmasRng.buyZoneOnce,
+
 	AutoChristmasRoll = ChristmasRng.RollWorker.Start,
 	StopAutoChristmasRoll = ChristmasRng.RollWorker.Stop,
 	SetAutoChristmasRoll = ChristmasRng.RollWorker.Set,
 	ToggleAutoChristmasRoll = ChristmasRng.RollWorker.Toggle,
 	IsAutoChristmasRollRunning = ChristmasRng.RollWorker.IsRunning,
 	RollChristmasAura = ChristmasRng.rollOnce,
+	ClickRollButton = ChristmasRng.clickRollButton,
 	SetRollVisualsDisabled = ChristmasRng.setVisualsDisabled,
+
+	AutoPeppermintFactory = ChristmasRng.FactoryWorker.Start,
+	StopAutoPeppermintFactory = ChristmasRng.FactoryWorker.Stop,
+	SetAutoPeppermintFactory = ChristmasRng.FactoryWorker.Set,
+	ToggleAutoPeppermintFactory = ChristmasRng.FactoryWorker.Toggle,
+	IsAutoPeppermintFactoryRunning = ChristmasRng.FactoryWorker.IsRunning,
+	BindPeppermintFactoryPet = ChristmasRng.bindFactoryPet,
+
+	AutoChristmasFarm = ChristmasRng.FarmWorker.Start,
+	StopAutoChristmasFarm = ChristmasRng.FarmWorker.Stop,
+	SetAutoChristmasFarm = ChristmasRng.FarmWorker.Set,
+	ToggleAutoChristmasFarm = ChristmasRng.FarmWorker.Toggle,
+	IsAutoChristmasFarmRunning = ChristmasRng.FarmWorker.IsRunning,
+	GetChristmasPetProgress = ChristmasRng.getPetProgress,
+	IsChristmasEventActive = ChristmasRng.isEventActive,
+
+	AutoEventPass = EventPass.Worker.Start,
+	StopAutoEventPass = EventPass.Worker.Stop,
+	SetAutoEventPass = EventPass.Worker.Set,
+	ToggleAutoEventPass = EventPass.Worker.Toggle,
+	IsAutoEventPassRunning = EventPass.Worker.IsRunning,
+	GetEventPass = EventPass.getPassData,
+	BuyEventPassItem = EventPass.buyItem,
+
+	AutoEquipBest = EquipBest.Worker.Start,
+	StopAutoEquipBest = EquipBest.Worker.Stop,
+	SetAutoEquipBest = EquipBest.Worker.Set,
+	ToggleAutoEquipBest = EquipBest.Worker.Toggle,
+	IsAutoEquipBestRunning = EquipBest.Worker.IsRunning,
+	EquipBestPets = EquipBest.equipNow,
+
+	AutoDailyQuest = DailyQuest.Worker.Start,
+	StopAutoDailyQuest = DailyQuest.Worker.Stop,
+	SetAutoDailyQuest = DailyQuest.Worker.Set,
+	ToggleAutoDailyQuest = DailyQuest.Worker.Toggle,
+	IsAutoDailyQuestRunning = DailyQuest.Worker.IsRunning,
+	ClaimDailyQuest = DailyQuest.claimReward,
+
+	AutoRank = Rank.Worker.Start,
+	StopAutoRank = Rank.Worker.Stop,
+	SetAutoRank = Rank.Worker.Set,
+	ToggleAutoRank = Rank.Worker.Toggle,
+	IsAutoRankRunning = Rank.Worker.IsRunning,
+	GetCurrentRank = Rank.getCurrentRank,
+	GetMaxRank = Rank.getMaxRank,
+	ClaimRankRewards = Rank.claimRewards,
+
+	AutoRebirth = Rebirth.Worker.Start,
+	StopAutoRebirth = Rebirth.Worker.Stop,
+	SetAutoRebirth = Rebirth.Worker.Set,
+	ToggleAutoRebirth = Rebirth.Worker.Toggle,
+	IsAutoRebirthRunning = Rebirth.Worker.IsRunning,
+	GetCurrentRebirth = Rebirth.getCurrentRebirth,
+	RebirthOnce = Rebirth.rebirthOnce,
 
 	NewPlayerFlow = NewbieFlow.Worker.Start,
 	StopNewPlayerFlow = NewbieFlow.Worker.Stop,
@@ -2932,6 +4510,7 @@ local api = {
 	ToggleNewPlayerFlow = NewbieFlow.Worker.Toggle,
 	IsNewPlayerFlowRunning = NewbieFlow.Worker.IsRunning,
 	IsNewPlayer = NewbieFlow.isNewPlayer,
+	PickStarterPet = NewbieFlow.pickStarterPet,
 	JoinChristmasRng = NewbieFlow.joinChristmasRng,
 	IsInChristmasRng = NewbieFlow.isInChristmasRng,
 	TryJoinChristmasRng = NewbieFlow.tryJoinChristmasRng,
