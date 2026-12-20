@@ -1,6 +1,5 @@
---!nocheck
 -- 3TC Hub Blurry Screen Overlay UI (Roblox Luau)
--- Features: Full-screen blur + dark tint, "3TC Hub" title, live HH:MM:SS timelapse, live FPS counter, top-right ON/OFF toggle button, FPS booster, Auto-Break.
+-- Features: Full-screen blur + dark tint, "3TC Hub" title, live HH:MM:SS timelapse, live FPS counter, top-right ON/OFF toggle button, FPS booster, Auto-Break, Auto-Collect, Farm Teleport.
 
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
@@ -34,6 +33,11 @@ local AUTO_BREAK = {
 	MAX_PETS_PER_MAP = 25,
 	MAX_RANGE = 120, -- studs around character (0 = unlimited)
 
+	AUTO_TELEPORT_TO_FARM = true, -- automatically teleport to the farm/nearest breakables when out of range
+	FARM_CFRAME = nil, -- optional CFrame or Vector3 for a fixed farm spot
+	FARM_TELEPORT_OFFSET = Vector3.new(0, 4, 0),
+	FARM_TELEPORT_COOLDOWN = 2.0,
+
 	RESCAN_INTERVAL = 4.0, -- minimum seconds between fallback root scans
 	SCAN_YIELD_EVERY = 350, -- yield during fallback scans to avoid frame freezes
 
@@ -61,6 +65,12 @@ local AUTO_COLLECT = {
 	MAX_PER_CYCLE = 40,
 	PULL_TO_PLAYER = true, -- moves dropped orbs/lootbags onto HumanoidRootPart
 
+	TELEPORT_TO_COLLECT = true, -- teleports character to dropped items with a 0.5s delay
+	TELEPORT_DELAY = 0.5, -- seconds between collect teleports
+	TELEPORT_OFFSET = Vector3.new(0, 3, 0),
+	RETURN_TO_FARM = true, -- return to farm anchor once nearby drops are collected
+	RETURN_DISTANCE = 14, -- minimum drift from farm anchor before returning
+
 	-- folder names checked under workspace.__THINGS and workspace
 	COLLECT_FOLDERS = { "Orbs", "Lootbags" },
 	COLLECT_TAGS = {},
@@ -76,7 +86,7 @@ if env and typeof(env.TCHubOverlay) == "table" and typeof(env.TCHubOverlay.Destr
 	pcall(env.TCHubOverlay.Destroy)
 end
 
-local function resolveGuiParent(): Instance
+local function resolveGuiParent()
 	if typeof(gethui) == "function" then
 		local ok, hui = pcall(gethui)
 		if ok and typeof(hui) == "Instance" then
@@ -101,7 +111,7 @@ local function resolveGuiParent(): Instance
 	return localPlayer:WaitForChild("PlayerGui")
 end
 
-local function formatElapsed(seconds: number): string
+local function formatElapsed(seconds)
 	if seconds ~= seconds or seconds < 0 or seconds == math.huge then
 		return "00:00:00"
 	end
@@ -112,7 +122,7 @@ local function formatElapsed(seconds: number): string
 	return string.format("%02d:%02d:%02d", hours, minutes, secs)
 end
 
-local function addStroke(parent: Instance, color: Color3, thickness: number, transparency: number): UIStroke
+local function addStroke(parent, color, thickness, transparency)
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = color
 	stroke.Thickness = thickness
@@ -268,7 +278,7 @@ local isDestroyed = false
 local startClock = os.clock()
 local frameCount = 0
 local sampleStart = startClock
-local activeTweens: { Tween } = {}
+local activeTweens = {}
 
 local tweenInfo = TweenInfo.new(CONFIG.TweenDuration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -279,14 +289,14 @@ local function cancelActiveTweens()
 	table.clear(activeTweens)
 end
 
-local function playTween(target: Instance, props: { [string]: any }): Tween
+local function playTween(target, props)
 	local tween = TweenService:Create(target, tweenInfo, props)
 	table.insert(activeTweens, tween)
 	tween:Play()
 	return tween
 end
 
-local function setEnabled(state: boolean)
+local function setEnabled(state)
 	if isDestroyed then
 		return
 	end
@@ -372,9 +382,9 @@ end)
 
 -- FPS booster (preserves 3TCHubBlur)
 local fpsBoostApplied = false
-local fpsDescendantConn: RBXScriptConnection? = nil
+local fpsDescendantConn = nil
 
-local function optimizeInstance(inst: Instance)
+local function optimizeInstance(inst)
 	if inst == blur then
 		return
 	end
@@ -471,20 +481,32 @@ local function boostFps()
 	end)
 end
 
--- Auto-Break (Breakables_PlayerDealDamage + Breakables_JoinPetBulk)
-local autoBreakRunning = AUTO_BREAK.AUTO_START
+-- Auto-Break, Auto-Collect & Farm Teleport (function-based, event-driven)
+local autoBreakRunning = false
 local autoBreakCycles = 0
-local autoBreakThread: thread? = nil
-local autoBreakConns: { RBXScriptConnection } = {}
+local autoBreakThread = nil
+local autoBreakWatchersInit = false
 
-local cachedBreakables: { [string]: Instance } = {} -- id -> Instance
-local breakableIdByInst: { [Instance]: string } = {}
-local cachedPets: { [string]: Instance } = {} -- id -> Instance
-local petIdByInst: { [Instance]: string } = {}
+local autoCollectRunning = false
+local autoCollectThread = nil
+local autoCollectWatchersInit = false
+
+local autoBreakConns = {}
+local cachedBreakables = {} -- id -> Instance
+local breakableIdByInst = {} -- Instance -> id
+local cachedPets = {} -- id -> Instance
+local petIdByInst = {} -- Instance -> id
+local cachedCollectibles = {} -- Instance -> kind
+
 local lastBreakableFallbackScan = 0
 local lastPetFallbackScan = 0
+local lastCollectTeleport = 0
+local lastFarmTeleport = 0
+local farmAnchorCFrame = nil
 
-local function trackAutoBreakConn(conn: RBXScriptConnection)
+local hasFireTouch = typeof(firetouchinterest) == "function"
+
+local function trackAutoBreakConn(conn)
 	table.insert(autoBreakConns, conn)
 end
 
@@ -494,7 +516,7 @@ local function abLog(...)
 	end
 end
 
-local function readInstanceId(inst: Instance): string?
+local function readInstanceId(inst)
 	for _, attr in ipairs(AUTO_BREAK.ID_ATTRS) do
 		local v = inst:GetAttribute(attr)
 		if v ~= nil then
@@ -515,7 +537,7 @@ local function readInstanceId(inst: Instance): string?
 	return nil
 end
 
-local function getInstancePosition(inst: Instance): Vector3?
+local function getInstancePosition(inst)
 	if inst:IsA("BasePart") then
 		return inst.Position
 	elseif inst:IsA("Model") then
@@ -531,17 +553,35 @@ local function getInstancePosition(inst: Instance): Vector3?
 	return nil
 end
 
-local function getLocalRootPosition(): Vector3?
+local function getLocalRootPart()
 	local lp = Players.LocalPlayer
 	local char = lp and lp.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		return root.Position
+		return root
 	end
 	return nil
 end
 
-local function registerTracked(inst: Instance, idToInst: { [string]: Instance }, instToId: { [Instance]: string })
+local function getLocalRootPosition()
+	local root = getLocalRootPart()
+	return root and root.Position or nil
+end
+
+local function safeTeleport(targetCFrame)
+	local root = getLocalRootPart()
+	if not root or typeof(targetCFrame) ~= "CFrame" then
+		return false
+	end
+	local ok = pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		root.CFrame = targetCFrame
+	end)
+	return ok
+end
+
+local function registerTracked(inst, idToInst, instToId)
 	if instToId[inst] then
 		return
 	end
@@ -552,7 +592,7 @@ local function registerTracked(inst: Instance, idToInst: { [string]: Instance },
 	end
 end
 
-local function unregisterTracked(inst: Instance, idToInst: { [string]: Instance }, instToId: { [Instance]: string })
+local function unregisterTracked(inst, idToInst, instToId)
 	local id = instToId[inst]
 	if id then
 		if idToInst[id] == inst then
@@ -562,7 +602,7 @@ local function unregisterTracked(inst: Instance, idToInst: { [string]: Instance 
 	end
 end
 
-local function watchTags(tags: { string }, idToInst: { [string]: Instance }, instToId: { [Instance]: string })
+local function watchTags(tags, idToInst, instToId)
 	for _, tag in ipairs(tags) do
 		for _, inst in ipairs(CollectionService:GetTagged(tag)) do
 			registerTracked(inst, idToInst, instToId)
@@ -578,7 +618,7 @@ local function watchTags(tags: { string }, idToInst: { [string]: Instance }, ins
 	end
 end
 
-local function watchContainer(folder: Instance?, idToInst: { [string]: Instance }, instToId: { [Instance]: string })
+local function watchContainer(folder, idToInst, instToId)
 	if not folder then
 		return
 	end
@@ -596,6 +636,11 @@ local function watchContainer(folder: Instance?, idToInst: { [string]: Instance 
 end
 
 local function initAutoBreakWatchers()
+	if autoBreakWatchersInit then
+		return
+	end
+	autoBreakWatchersInit = true
+
 	watchTags(AUTO_BREAK.BREAKABLE_TAGS, cachedBreakables, breakableIdByInst)
 	watchTags(AUTO_BREAK.PET_TAGS, cachedPets, petIdByInst)
 
@@ -609,12 +654,7 @@ local function initAutoBreakWatchers()
 	watchContainer(workspace:FindFirstChild("Pets"), cachedPets, petIdByInst)
 end
 
-local function throttledRootScan(
-	roots: { Instance? },
-	accept: (Instance) -> boolean,
-	idToInst: { [string]: Instance },
-	instToId: { [Instance]: string }
-)
+local function throttledRootScan(roots, accept, idToInst, instToId)
 	local scanned = 0
 	for _, root in ipairs(roots) do
 		if root and not isDestroyed then
@@ -634,16 +674,7 @@ local function throttledRootScan(
 	end
 end
 
-local function collectTargetBreakableIds(): { string }
-	if #AUTO_BREAK.MANUAL_BREAKABLE_IDS > 0 then
-		local ids = {}
-		for i = 1, math.min(#AUTO_BREAK.MANUAL_BREAKABLE_IDS, AUTO_BREAK.MAX_BREAKABLES_PER_CYCLE) do
-			ids[i] = tostring(AUTO_BREAK.MANUAL_BREAKABLE_IDS[i])
-		end
-		return ids
-	end
-
-	-- Prune destroyed breakables from cache
+local function pruneBreakables()
 	for id, inst in pairs(cachedBreakables) do
 		if not inst or inst.Parent == nil then
 			cachedBreakables[id] = nil
@@ -652,6 +683,70 @@ local function collectTargetBreakableIds(): { string }
 			end
 		end
 	end
+end
+
+-- Teleport to configured farm spot or nearest active breakable area
+local function teleportToFarm(customTarget)
+	if isDestroyed then
+		return false
+	end
+
+	initAutoBreakWatchers()
+	pruneBreakables()
+
+	local target = customTarget or AUTO_BREAK.FARM_CFRAME
+	if typeof(target) == "CFrame" then
+		farmAnchorCFrame = target
+		lastFarmTeleport = os.clock()
+		return safeTeleport(target)
+	elseif typeof(target) == "Vector3" then
+		local cf = CFrame.new(target + AUTO_BREAK.FARM_TELEPORT_OFFSET)
+		farmAnchorCFrame = cf
+		lastFarmTeleport = os.clock()
+		return safeTeleport(cf)
+	end
+
+	local rootPos = getLocalRootPosition()
+	local bestPos = nil
+	local bestDistSq = math.huge
+
+	for _, inst in pairs(cachedBreakables) do
+		local pos = getInstancePosition(inst)
+		if pos then
+			if rootPos then
+				local delta = pos - rootPos
+				local distSq = delta:Dot(delta)
+				if distSq < bestDistSq then
+					bestDistSq = distSq
+					bestPos = pos
+				end
+			else
+				bestPos = pos
+				break
+			end
+		end
+	end
+
+	if bestPos then
+		local cf = CFrame.new(bestPos + AUTO_BREAK.FARM_TELEPORT_OFFSET)
+		farmAnchorCFrame = cf
+		lastFarmTeleport = os.clock()
+		return safeTeleport(cf)
+	end
+
+	return false
+end
+
+local function collectTargetBreakableIds()
+	if #AUTO_BREAK.MANUAL_BREAKABLE_IDS > 0 then
+		local ids = {}
+		for i = 1, math.min(#AUTO_BREAK.MANUAL_BREAKABLE_IDS, AUTO_BREAK.MAX_BREAKABLES_PER_CYCLE) do
+			ids[i] = tostring(AUTO_BREAK.MANUAL_BREAKABLE_IDS[i])
+		end
+		return ids
+	end
+
+	pruneBreakables()
 
 	-- Fallback scan only if cache is empty and cooldown elapsed
 	if next(cachedBreakables) == nil then
@@ -685,6 +780,19 @@ local function collectTargetBreakableIds(): { string }
 		end
 	end
 
+	-- If no breakables are in range, make our way to the farm automatically
+	if #candidates == 0 and AUTO_BREAK.AUTO_TELEPORT_TO_FARM and next(cachedBreakables) ~= nil then
+		local now = os.clock()
+		if now - lastFarmTeleport >= AUTO_BREAK.FARM_TELEPORT_COOLDOWN then
+			teleportToFarm()
+		end
+	elseif #candidates > 0 and not farmAnchorCFrame then
+		local root = getLocalRootPart()
+		if root then
+			farmAnchorCFrame = root.CFrame
+		end
+	end
+
 	if rootPos and #candidates > AUTO_BREAK.MAX_BREAKABLES_PER_CYCLE then
 		table.sort(candidates, function(a, b)
 			return a.distSq < b.distSq
@@ -699,7 +807,7 @@ local function collectTargetBreakableIds(): { string }
 	return result
 end
 
-local function collectPetIds(): { string }
+local function collectPetIds()
 	if #AUTO_BREAK.MANUAL_PET_IDS > 0 then
 		local list = table.create(#AUTO_BREAK.MANUAL_PET_IDS)
 		for i, id in ipairs(AUTO_BREAK.MANUAL_PET_IDS) do
@@ -734,55 +842,61 @@ local function collectPetIds(): { string }
 	return list
 end
 
-local function setAutoBreak(state: boolean)
-	if isDestroyed then
-		return
+local function stopAutoBreak()
+	autoBreakRunning = false
+	if autoBreakThread then
+		pcall(task.cancel, autoBreakThread)
+		autoBreakThread = nil
 	end
-	autoBreakRunning = state
-	print("[AutoBreak]", autoBreakRunning and "ON" or "OFF")
 end
 
-trackAutoBreakConn(UserInputService.InputBegan:Connect(function(input, gp)
-	if gp or isDestroyed then
-		return
-	end
-	if input.KeyCode == AUTO_BREAK.TOGGLE_KEY then
-		setAutoBreak(not autoBreakRunning)
-	end
-end))
-
-autoBreakThread = task.spawn(function()
-	local net = ReplicatedStorage:WaitForChild("Network", 10)
+local function startAutoBreak()
 	if isDestroyed then
 		return
 	end
-	if not net then
-		warn("[AutoBreak] ReplicatedStorage.Network not found — auto-break disabled.")
+	autoBreakRunning = true
+	if autoBreakThread then
 		return
 	end
 
-	local dealDamageRemote = net:WaitForChild("Breakables_PlayerDealDamage", 10)
-	local joinPetsRemote = net:WaitForChild("Breakables_JoinPetBulk", 10)
-	if isDestroyed then
-		return
-	end
-	if not dealDamageRemote or not joinPetsRemote then
-		warn("[AutoBreak] remote(s) missing — auto-break disabled.")
-		return
-	end
-
-	local fireDealDamage = dealDamageRemote.FireServer
-	local fireJoinPets = joinPetsRemote.FireServer
-
-	initAutoBreakWatchers()
-	print("[AutoBreak] loaded | toggle:", AUTO_BREAK.TOGGLE_KEY.Name, "| state:", autoBreakRunning and "ON" or "OFF")
-
-	while not isDestroyed do
-		task.wait(AUTO_BREAK.DEAL_DAMAGE_INTERVAL)
+	autoBreakThread = task.spawn(function()
+		local net = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 10)
 		if isDestroyed then
-			break
+			autoBreakThread = nil
+			return
 		end
-		if autoBreakRunning then
+		if not net then
+			warn("[AutoBreak] ReplicatedStorage.Network not found — auto-break disabled.")
+			autoBreakRunning = false
+			autoBreakThread = nil
+			return
+		end
+
+		local dealDamageRemote = net:FindFirstChild("Breakables_PlayerDealDamage") or net:WaitForChild("Breakables_PlayerDealDamage", 10)
+		local joinPetsRemote = net:FindFirstChild("Breakables_JoinPetBulk") or net:WaitForChild("Breakables_JoinPetBulk", 10)
+		if isDestroyed then
+			autoBreakThread = nil
+			return
+		end
+		if not dealDamageRemote or not joinPetsRemote then
+			warn("[AutoBreak] remote(s) missing — auto-break disabled.")
+			autoBreakRunning = false
+			autoBreakThread = nil
+			return
+		end
+
+		local fireDealDamage = dealDamageRemote.FireServer
+		local fireJoinPets = joinPetsRemote.FireServer
+
+		initAutoBreakWatchers()
+		print("[AutoBreak] loaded | toggle:", AUTO_BREAK.TOGGLE_KEY.Name, "| state:", autoBreakRunning and "ON" or "OFF")
+
+		while not isDestroyed and autoBreakRunning do
+			task.wait(AUTO_BREAK.DEAL_DAMAGE_INTERVAL)
+			if isDestroyed or not autoBreakRunning then
+				break
+			end
+
 			autoBreakCycles += 1
 
 			local targetIds = collectTargetBreakableIds()
@@ -809,22 +923,31 @@ autoBreakThread = task.spawn(function()
 				abLog("cycle", autoBreakCycles, "| targets:", targetCount)
 			end
 		end
+
+		autoBreakThread = nil
+	end)
+end
+
+local function setAutoBreak(state)
+	if isDestroyed then
+		return
 	end
-end)
+	if state then
+		startAutoBreak()
+	else
+		stopAutoBreak()
+	end
+	print("[AutoBreak]", autoBreakRunning and "ON" or "OFF")
+end
 
--- Auto-Collect (event-driven orb/lootbag magnet + gated remote collect)
-local autoCollectRunning = AUTO_COLLECT.AUTO_START
-local autoCollectThread: thread? = nil
-local cachedCollectibles: { [Instance]: string } = {} -- Instance -> kind ("Orbs" / "Lootbags" / tag)
-local hasFireTouch = typeof(firetouchinterest) == "function"
-
-local function registerCollectible(inst: Instance, kind: string)
+-- Auto-Collect (physical pull + 0.5s delayed teleport collect + return to farm + gated remote collect)
+local function registerCollectible(inst, kind)
 	if inst and inst.Parent then
 		cachedCollectibles[inst] = kind
 	end
 end
 
-local function watchCollectFolder(folder: Instance?, kind: string)
+local function watchCollectFolder(folder, kind)
 	if not folder then
 		return
 	end
@@ -842,6 +965,11 @@ local function watchCollectFolder(folder: Instance?, kind: string)
 end
 
 local function initAutoCollectWatchers()
+	if autoCollectWatchersInit then
+		return
+	end
+	autoCollectWatchersInit = true
+
 	local things = workspace:FindFirstChild("__THINGS")
 	for _, folderName in ipairs(AUTO_COLLECT.COLLECT_FOLDERS) do
 		if things then
@@ -865,8 +993,8 @@ local function initAutoCollectWatchers()
 	end
 end
 
-local function pullCollectibleToRoot(inst: Instance, root: BasePart)
-	local targetPart: BasePart? = nil
+local function pullCollectibleToRoot(inst, root)
+	local targetPart = nil
 	if inst:IsA("BasePart") then
 		targetPart = inst
 	elseif inst:IsA("Model") then
@@ -886,35 +1014,105 @@ local function pullCollectibleToRoot(inst: Instance, root: BasePart)
 	end
 end
 
-local function setAutoCollect(state: boolean)
+local function teleportToNextCollectible()
 	if isDestroyed then
-		return
+		return false
 	end
-	autoCollectRunning = state
-	print("[AutoCollect]", autoCollectRunning and "ON" or "OFF")
+
+	local now = os.clock()
+	if now - lastCollectTeleport < AUTO_COLLECT.TELEPORT_DELAY then
+		return false
+	end
+
+	local root = getLocalRootPart()
+	if not root then
+		return false
+	end
+
+	local rootPos = root.Position
+	local maxRangeSq = AUTO_COLLECT.MAX_RANGE > 0 and (AUTO_COLLECT.MAX_RANGE * AUTO_COLLECT.MAX_RANGE) or 0
+	local nearestInst = nil
+	local nearestPos = nil
+	local nearestDistSq = math.huge
+
+	for inst in pairs(cachedCollectibles) do
+		if not inst or inst.Parent == nil then
+			cachedCollectibles[inst] = nil
+		else
+			local pos = getInstancePosition(inst)
+			if pos then
+				local delta = pos - rootPos
+				local distSq = delta:Dot(delta)
+				if (maxRangeSq == 0 or distSq <= maxRangeSq) and distSq < nearestDistSq then
+					nearestDistSq = distSq
+					nearestInst = inst
+					nearestPos = pos
+				end
+			end
+		end
+	end
+
+	if nearestInst and nearestPos then
+		if not farmAnchorCFrame then
+			farmAnchorCFrame = root.CFrame
+		end
+		lastCollectTeleport = now
+		local moved = safeTeleport(CFrame.new(nearestPos + AUTO_COLLECT.TELEPORT_OFFSET))
+		if moved then
+			pullCollectibleToRoot(nearestInst, root)
+		end
+		return moved
+	end
+
+	-- No collectibles left: return to farm anchor if drifted away
+	if AUTO_COLLECT.RETURN_TO_FARM and farmAnchorCFrame then
+		local drift = (rootPos - farmAnchorCFrame.Position).Magnitude
+		if drift >= AUTO_COLLECT.RETURN_DISTANCE then
+			lastCollectTeleport = now
+			return safeTeleport(farmAnchorCFrame)
+		end
+	end
+
+	return false
 end
 
-autoCollectThread = task.spawn(function()
-	initAutoCollectWatchers()
+local function stopAutoCollect()
+	autoCollectRunning = false
+	if autoCollectThread then
+		pcall(task.cancel, autoCollectThread)
+		autoCollectThread = nil
+	end
+end
 
-	local net = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 10)
+local function startAutoCollect()
 	if isDestroyed then
 		return
 	end
+	autoCollectRunning = true
+	if autoCollectThread then
+		return
+	end
 
-	local orbRemote = (net and AUTO_COLLECT.ORB_REMOTE_NAME) and net:FindFirstChild(AUTO_COLLECT.ORB_REMOTE_NAME) or nil
-	local lootbagRemote = (net and AUTO_COLLECT.LOOTBAG_REMOTE_NAME) and net:FindFirstChild(AUTO_COLLECT.LOOTBAG_REMOTE_NAME) or nil
+	autoCollectThread = task.spawn(function()
+		initAutoCollectWatchers()
 
-	while not isDestroyed do
-		task.wait(AUTO_COLLECT.INTERVAL)
+		local net = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 10)
 		if isDestroyed then
-			break
+			autoCollectThread = nil
+			return
 		end
-		if autoCollectRunning then
-			local lp = Players.LocalPlayer
-			local char = lp and lp.Character
-			local root = char and char:FindFirstChild("HumanoidRootPart")
-			if root and root:IsA("BasePart") then
+
+		local orbRemote = (net and AUTO_COLLECT.ORB_REMOTE_NAME) and net:FindFirstChild(AUTO_COLLECT.ORB_REMOTE_NAME) or nil
+		local lootbagRemote = (net and AUTO_COLLECT.LOOTBAG_REMOTE_NAME) and net:FindFirstChild(AUTO_COLLECT.LOOTBAG_REMOTE_NAME) or nil
+
+		while not isDestroyed and autoCollectRunning do
+			task.wait(AUTO_COLLECT.INTERVAL)
+			if isDestroyed or not autoCollectRunning then
+				break
+			end
+
+			local root = getLocalRootPart()
+			if root then
 				local rootPos = root.Position
 				local maxRangeSq = AUTO_COLLECT.MAX_RANGE > 0 and (AUTO_COLLECT.MAX_RANGE * AUTO_COLLECT.MAX_RANGE) or 0
 				local processed = 0
@@ -961,10 +1159,37 @@ autoCollectThread = task.spawn(function()
 				if orbRemote and orbIds and #orbIds > 0 then
 					pcall(orbRemote.FireServer, orbRemote, orbIds)
 				end
+
+				if AUTO_COLLECT.TELEPORT_TO_COLLECT then
+					teleportToNextCollectible()
+				end
 			end
 		end
+
+		autoCollectThread = nil
+	end)
+end
+
+local function setAutoCollect(state)
+	if isDestroyed then
+		return
 	end
-end)
+	if state then
+		startAutoCollect()
+	else
+		stopAutoCollect()
+	end
+	print("[AutoCollect]", autoCollectRunning and "ON" or "OFF")
+end
+
+trackAutoBreakConn(UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or isDestroyed then
+		return
+	end
+	if input.KeyCode == AUTO_BREAK.TOGGLE_KEY then
+		setAutoBreak(not autoBreakRunning)
+	end
+end))
 
 -- Cleanup handler
 local function destroyOverlay()
@@ -972,8 +1197,8 @@ local function destroyOverlay()
 		return
 	end
 	isDestroyed = true
-	autoBreakRunning = false
-	autoCollectRunning = false
+	stopAutoBreak()
+	stopAutoCollect()
 	cancelActiveTweens()
 
 	if renderConn.Connected then
@@ -1003,14 +1228,7 @@ local function destroyOverlay()
 	table.clear(cachedPets)
 	table.clear(petIdByInst)
 	table.clear(cachedCollectibles)
-	if autoBreakThread then
-		pcall(task.cancel, autoBreakThread)
-		autoBreakThread = nil
-	end
-	if autoCollectThread then
-		pcall(task.cancel, autoCollectThread)
-		autoCollectThread = nil
-	end
+	farmAnchorCFrame = nil
 	if blur and blur.Parent then
 		blur:Destroy()
 	end
@@ -1027,30 +1245,42 @@ screenGui.Destroying:Connect(destroyOverlay)
 if CONFIG.AutoBoostFPS then
 	task.defer(boostFps)
 end
+if AUTO_BREAK.AUTO_START then
+	startAutoBreak()
+end
+if AUTO_COLLECT.AUTO_START then
+	startAutoCollect()
+end
 
 local api = {
 	SetEnabled = setEnabled,
 	Toggle = function()
 		setEnabled(not isEnabled)
 	end,
-	IsEnabled = function(): boolean
+	IsEnabled = function()
 		return isEnabled
 	end,
 	BoostFPS = boostFps,
+	AutoBreak = startAutoBreak,
+	StopAutoBreak = stopAutoBreak,
 	SetAutoBreak = setAutoBreak,
 	ToggleAutoBreak = function()
 		setAutoBreak(not autoBreakRunning)
 	end,
-	IsAutoBreakRunning = function(): boolean
+	IsAutoBreakRunning = function()
 		return autoBreakRunning
 	end,
+	AutoCollect = startAutoCollect,
+	StopAutoCollect = stopAutoCollect,
 	SetAutoCollect = setAutoCollect,
 	ToggleAutoCollect = function()
 		setAutoCollect(not autoCollectRunning)
 	end,
-	IsAutoCollectRunning = function(): boolean
+	IsAutoCollectRunning = function()
 		return autoCollectRunning
 	end,
+	TeleportToFarm = teleportToFarm,
+	TeleportToCollect = teleportToNextCollectible,
 	Destroy = destroyOverlay,
 }
 
