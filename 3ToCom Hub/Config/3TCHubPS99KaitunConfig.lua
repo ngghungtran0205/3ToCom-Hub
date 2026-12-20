@@ -53,6 +53,7 @@ getgenv().TCHubPS99Kaitun = {
 		["OpenCount"] = 3,
 		["FallbackLowerCount"] = true,
 		["TeleportToEgg"] = false,
+		["AutoClick"] = true, -- auto-click when opening eggs
 		["MinMoney"] = 0,
 	},
 	["AutoEnchant"] = {

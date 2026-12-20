@@ -93,6 +93,9 @@ local Config = {
 		TeleportToEgg = false,
 		TeleportOffset = Vector3.new(0, 3, 5),
 		MaxOpenDistance = 20,
+		AutoClick = true, -- auto-click while hatching eggs to speed up/skip hatch animation
+		AutoClickCount = 4,
+		AutoClickInterval = 0.08,
 		Debug = false,
 	},
 	AutoZone = {
@@ -1684,6 +1687,79 @@ do
 		return Util.safeTeleport(CFrame.new(pos + cfg.TeleportOffset))
 	end
 
+	local clickBurstActive = false
+
+	function Egg.clickOnce(eggInst)
+		if State.Destroyed then
+			return false
+		end
+
+		local clicked = false
+		local cam = workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+		local cx, cy = math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
+
+		-- 1. Simulate screen click to speed up / skip PS99 egg hatch animation
+		local okVim, vim = pcall(game.GetService, game, "VirtualInputManager")
+		if okVim and vim then
+			local okDown = pcall(vim.SendMouseButtonEvent, vim, cx, cy, 0, true, game, 0)
+			local okUp = pcall(vim.SendMouseButtonEvent, vim, cx, cy, 0, false, game, 0)
+			if okDown or okUp then
+				clicked = true
+			end
+		end
+		if not clicked and typeof(mouse1click) == "function" then
+			clicked = pcall(mouse1click)
+		end
+		if not clicked then
+			local okVu, vu = pcall(game.GetService, game, "VirtualUser")
+			if okVu and vu then
+				clicked = pcall(function()
+					vu:CaptureController()
+					vu:ClickButton1(Vector2.new(cx, cy))
+				end)
+			end
+		end
+
+		-- 2. Also fire verified Click remote toward egg/root position
+		local clickRemote = Util.getRemote("Click", 0)
+		if clickRemote then
+			local targetPos = (eggInst and Util.getInstancePosition(eggInst)) or Util.getRootPosition()
+			if targetPos then
+				local origin = targetPos + Vector3.new(0, 3, 0)
+				local dir = (targetPos - origin)
+				if dir.Magnitude > 0 then
+					dir = dir.Unit
+				else
+					dir = Vector3.new(0, -1, 0)
+				end
+				Util.callRemote(clickRemote, Ray.new(origin, dir), targetPos)
+				clicked = true
+			end
+		end
+
+		return clicked
+	end
+
+	function Egg.autoClickBurst(eggInst)
+		if State.Destroyed or not cfg.AutoClick or clickBurstActive then
+			return
+		end
+		clickBurstActive = true
+		task.spawn(function()
+			local clicks = math.max(1, math.floor(tonumber(cfg.AutoClickCount) or 4))
+			local delaySec = math.max(0.02, tonumber(cfg.AutoClickInterval) or 0.08)
+			for _ = 1, clicks do
+				if State.Destroyed then
+					break
+				end
+				Egg.clickOnce(eggInst)
+				task.wait(delaySec)
+			end
+			clickBurstActive = false
+		end)
+	end
+
 	function Egg.openOnce(eggName, count)
 		if State.Destroyed then
 			return false, "destroyed"
@@ -1728,6 +1804,9 @@ do
 
 		local ok, res = Util.callRemote(remote, targetName, qty)
 		Util.log(cfg.Debug, "[AutoEgg]", "open", targetName, "x" .. tostring(qty), "| money:", money, "| cost:", totalCost, "| ok:", ok, "| res:", res)
+		if cfg.AutoClick and ok and res ~= false then
+			Egg.autoClickBurst(eggInst)
+		end
 		return ok, res
 	end
 
@@ -3073,6 +3152,7 @@ end
 local EventPass = {}
 do
 	local cfg = Config.EventPass
+	local lastUiClaimTime = 0
 
 	function EventPass.initWatchers()
 		if State.Watchers.EventPass then
@@ -3089,6 +3169,19 @@ do
 		end, function(inst)
 			Cache.EventPasses[inst] = nil
 		end)
+	end
+
+	local function getDirectoryPassesFolder()
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		if not dir then
+			return nil
+		end
+		return dir:FindFirstChild("EventPasses") or dir:FindFirstChild("SeasonPasses") or dir:FindFirstChild("Passes")
+	end
+
+	local function extractPassNameFromModule(modName)
+		local afterPipe = string.match(modName, "|%s*(.+)$")
+		return if afterPipe and afterPipe ~= "" then afterPipe else modName
 	end
 
 	local function getPassNames()
@@ -3108,25 +3201,68 @@ do
 				table.insert(list, name)
 			end
 		end
+		local folder = getDirectoryPassesFolder()
+		if folder then
+			for _, child in folder:GetChildren() do
+				local name = extractPassNameFromModule(child.Name)
+				if name ~= "" and not seen[name] then
+					seen[name] = true
+					table.insert(list, name)
+				end
+			end
+		end
 		return list
 	end
 
-	local function isCurrencyCost(costTbl)
-		if type(costTbl) ~= "table" then
-			return false
+	local function isRobuxSideOrItem(side, entryTbl, costTbl)
+		local sLower = tostring(side or ""):lower()
+		if sLower == "robux" or sLower == "paid" or sLower == "premium" or sLower == "p" or sLower == "r" then
+			return true
 		end
-		local cType = tostring(costTbl.C or costTbl.Class or ""):lower()
-		if cType == "robux" or costTbl.ProductId or costTbl.DevProduct then
-			return false
+		if type(entryTbl) == "table" then
+			if entryTbl.ProductId or entryTbl.DevProduct or entryTbl.Gamepass or entryTbl.Robux or entryTbl.Paid == true or entryTbl.Premium == true then
+				return true
+			end
 		end
-		return (cType == "currency" or cType == "") and tonumber(costTbl.A or costTbl.Amount) ~= nil
+		if type(costTbl) == "table" then
+			local cType = tostring(costTbl.C or costTbl.Class or ""):lower()
+			if cType == "robux" or cType == "product" or cType == "devproduct" or cType == "gamepass" or costTbl.ProductId or costTbl.DevProduct then
+				return true
+			end
+		end
+		return false
 	end
 
-	local function hasEnoughForPassCost(costTbl)
-		if not isCurrencyCost(costTbl) then
+	local function isSafeClaimableCost(costTbl, side, entryTbl)
+		if isRobuxSideOrItem(side, entryTbl, costTbl) then
+			return false
+		end
+		if costTbl == nil then
+			return true -- Free pass reward
+		end
+		if type(costTbl) ~= "table" then
+			local n = tonumber(costTbl)
+			return n ~= nil and n == 0
+		end
+		local cType = tostring(costTbl.C or costTbl.Class or ""):lower()
+		if cType == "free" then
+			return true
+		end
+		local amt = tonumber(costTbl.A or costTbl.Amount)
+		return (cType == "currency" or cType == "") and amt ~= nil
+	end
+
+	local function hasEnoughForPassCost(costTbl, side, entryTbl)
+		if not isSafeClaimableCost(costTbl, side, entryTbl) then
 			return false, nil
 		end
+		if costTbl == nil or type(costTbl) ~= "table" then
+			return true, 0
+		end
 		local amount = tonumber(costTbl.A or costTbl.Amount) or 0
+		if amount <= 0 then
+			return true, 0
+		end
 		local currencyId = tostring(costTbl.I or costTbl.Id or ""):lower()
 		if string.find(currencyId, "christmas", 1, true) or string.find(currencyId, "event", 1, true) or string.find(currencyId, "rng", 1, true) then
 			local val = ChristmasRng.getCurrency()
@@ -3149,15 +3285,114 @@ do
 		return Util.callRemote(remote, passName or cfg.PassNames[1] or "Winter 2026")
 	end
 
-	function EventPass.buyItem(passName, itemId, side, costInfo)
-		if State.Destroyed or not passName or not itemId or not isCurrencyCost(costInfo) then
-			return false, "invalid or non-currency item"
+	local function collectClaimedIds(data, outSet, visited)
+		if type(data) ~= "table" or visited[data] then
+			return
+		end
+		visited[data] = true
+		for k, v in data do
+			local kLower = if type(k) == "string" then k:lower() else ""
+			if (kLower == "claimed" or kLower == "bought" or kLower == "purchased" or kLower == "owned") and type(v) == "table" then
+				for ck, cv in v do
+					if type(ck) == "string" and cv then
+						outSet[ck] = true
+					elseif type(cv) == "string" then
+						outSet[cv] = true
+					end
+				end
+			elseif type(v) == "table" then
+				if v.Owned == true or v.Purchased == true or v.Claimed == true then
+					local id = v.Id or v.ItemId or (if type(k) == "string" then k else nil)
+					if id then
+						outSet[tostring(id)] = true
+					end
+				end
+				collectClaimedIds(v, outSet, visited)
+			end
+		end
+	end
+
+	local function collectPassItemsRecursive(passName, data, outList, seen, claimedSet, visited, inheritedSide)
+		if type(data) ~= "table" or visited[data] then
+			return
+		end
+		visited[data] = true
+
+		for k, v in data do
+			if type(v) == "table" then
+				local kStr = if type(k) == "string" then k else ""
+				local kLower = kStr:lower()
+				-- Skip paid/robux branches completely
+				if kLower == "paid" or kLower == "premium" or kLower == "robux" or kStr == "P" or kStr == "R" then
+					continue
+				end
+
+				local itemId = v.Id or v.ItemId or v.RewardId
+				local costTbl = v.Cost or v.Price
+				if not itemId and type(k) == "string" and (costTbl ~= nil or v.Reward ~= nil or v.Item ~= nil) then
+					itemId = k
+				end
+
+				local side = v.Side or v.S or (type(costTbl) == "table" and costTbl.S) or inheritedSide or "E"
+				local alreadyClaimed = (v.Owned == true or v.Purchased == true or v.Claimed == true)
+					or (itemId ~= nil and claimedSet[tostring(itemId)] == true)
+
+				if itemId and not alreadyClaimed and isSafeClaimableCost(costTbl, side, v) then
+					local idStr = tostring(itemId)
+					if not seen[idStr] then
+						seen[idStr] = true
+						table.insert(outList, {
+							Pass = passName,
+							Id = idStr,
+							Side = side,
+							Cost = costTbl,
+							Entry = v,
+						})
+					end
+				else
+					local nextSide = inheritedSide
+					if kStr == "E" or kStr == "F" or kLower == "free" or kLower == "event" then
+						nextSide = if kLower == "free" then "F" elseif kLower == "event" then "E" else kStr
+					end
+					collectPassItemsRecursive(passName, v, outList, seen, claimedSet, visited, nextSide)
+				end
+			end
+		end
+	end
+
+	local function loadDirectoryPassTable(passName)
+		local folder = getDirectoryPassesFolder()
+		if not folder then
+			return nil
+		end
+		local want = passName:lower()
+		for _, child in folder:GetChildren() do
+			if child:IsA("ModuleScript") then
+				local modLower = child.Name:lower()
+				local extracted = extractPassNameFromModule(child.Name):lower()
+				if extracted == want or modLower == want or string.find(modLower, want, 1, true) then
+					local okReq, tbl = pcall(require, child)
+					if okReq and type(tbl) == "table" then
+						return tbl
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function EventPass.buyItem(passName, itemId, side, costInfo, entryTbl)
+		if State.Destroyed or not passName or not itemId then
+			return false, "invalid item"
+		end
+		if not isSafeClaimableCost(costInfo, side, entryTbl) then
+			return false, "skipped non-free/robux item"
 		end
 		local key = passName .. "::" .. tostring(itemId)
 		if Cache.PurchasedPassItems[key] then
-			return false, "already bought"
+			return false, "already claimed"
 		end
-		local canAfford, money = hasEnoughForPassCost(costInfo)
+		local canAfford, money = hasEnoughForPassCost(costInfo, side, entryTbl)
 		if not canAfford then
 			return false, "not enough currency"
 		end
@@ -3165,43 +3400,89 @@ do
 		if not remote then
 			return false, "EventPass_Buy missing"
 		end
-		local ok, res = Util.callRemote(remote, passName, itemId, side or costInfo.S or "E", costInfo)
-		Util.log(cfg.Debug, "[EventPass]", "buy", passName, itemId, "| money:", money, "| cost:", costInfo.A, "| ok:", ok, "| res:", res)
-		if ok and res == true then
+
+		local resolvedSide = side or (type(costInfo) == "table" and costInfo.S) or "E"
+		local ok, res, errMsg
+		if costInfo ~= nil then
+			ok, res, errMsg = Util.callRemote(remote, passName, itemId, resolvedSide, costInfo)
+		else
+			ok, res, errMsg = Util.callRemote(remote, passName, itemId, resolvedSide)
+		end
+
+		local costAmt = if type(costInfo) == "table" then (costInfo.A or costInfo.Amount or 0) else 0
+		Util.log(cfg.Debug, "[EventPass]", "claim/buy", passName, itemId, "side:", resolvedSide, "| money:", money, "| cost:", costAmt, "| ok:", ok, "| res:", res, "| err:", errMsg)
+
+		if ok and res ~= false and res ~= nil then
+			Cache.PurchasedPassItems[key] = true
+			return true, res
+		end
+		local errLower = tostring(errMsg or res or ""):lower()
+		if string.find(errLower, "already", 1, true) or string.find(errLower, "owned", 1, true) or string.find(errLower, "claimed", 1, true) then
 			Cache.PurchasedPassItems[key] = true
 		end
-		return ok, res
+		return false, res
 	end
 
-	local function collectDynamicPassItems(passName, data, outList, seen)
-		if type(data) ~= "table" then
-			return
+	function EventPass.claimVisibleButtons()
+		if State.Destroyed then
+			return false
 		end
-		-- Inspect nested tables for buyable currency entries with Cost table
-		for k, v in data do
-			if type(v) == "table" then
-				local itemId = v.Id or v.ItemId or (if type(k) == "string" and (v.Cost or v.Price) then k else nil)
-				local costTbl = v.Cost or v.Price
-				local alreadyOwned = v.Owned == true or v.Purchased == true or v.Claimed == true
-				if itemId and not alreadyOwned and isCurrencyCost(costTbl) then
-					local idStr = tostring(itemId)
-					if not seen[idStr] then
-						seen[idStr] = true
-						table.insert(outList, {
-							Pass = passName,
-							Id = idStr,
-							Side = v.Side or v.S or costTbl.S or "E",
-							Cost = costTbl,
-						})
+		local now = os.clock()
+		if (now - lastUiClaimTime) < 2.0 then
+			return false
+		end
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return false
+		end
+
+		local claimedAny = false
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				local cur = desc.Parent
+				local inPassGui = false
+				while cur and cur ~= game do
+					local cLower = cur.Name:lower()
+					if string.find(cLower, "pass", 1, true) or string.find(cLower, "season", 1, true) then
+						inPassGui = true
+						break
 					end
-				elseif type(v) == "table" then
-					-- Recurse one level into common sections (Tiers, Items, Rewards, Shop, E, F)
-					if k == "Items" or k == "Tiers" or k == "Rewards" or k == "Shop" or k == "E" or k == "F" or type(k) == "number" then
-						collectDynamicPassItems(passName, v, outList, seen)
+					if cur:IsA("ScreenGui") then
+						break
+					end
+					cur = cur.Parent
+				end
+
+				if inPassGui then
+					local combined = desc.Name:lower()
+					if desc:IsA("TextButton") then
+						combined ..= " " .. desc.Text:lower()
+					end
+					for _, child in desc:GetChildren() do
+						if child:IsA("TextLabel") then
+							combined ..= " " .. child.Text:lower()
+						end
+					end
+
+					local isRobuxBtn = string.find(combined, "robux", 1, true) ~= nil
+						or string.find(combined, "r$", 1, true) ~= nil
+						or string.find(combined, "premium", 1, true) ~= nil
+						or string.find(combined, "unlock all", 1, true) ~= nil
+						or string.find(combined, "buy", 1, true) ~= nil
+					local isClaimBtn = string.find(combined, "claim", 1, true) ~= nil
+
+					if isClaimBtn and not isRobuxBtn then
+						lastUiClaimTime = now
+						if Util.clickGuiButton(desc) then
+							claimedAny = true
+							Util.log(cfg.Debug, "[EventPass]", "clicked free pass claim button", desc:GetFullName())
+						end
 					end
 				end
 			end
 		end
+		return claimedAny
 	end
 
 	EventPass.Worker = Util.createWorker("AutoEventPass", function(worker)
@@ -3221,35 +3502,52 @@ do
 				if State.Destroyed or not worker.Running then
 					break
 				end
-				local toBuy, seen = {}, {}
-				-- 1. Configured items for this pass
-				for _, item in cfg.Items do
-					if (item.Pass == nil or item.Pass == passName) and item.Id and isCurrencyCost(item.Cost) then
-						seen[item.Id] = true
-						table.insert(toBuy, { Pass = passName, Id = item.Id, Side = item.Side or "E", Cost = item.Cost })
-					end
-				end
-				-- 2. Live server items from EventPass_Get
+
+				local claimedSet = {}
 				local okGet, passData = EventPass.getPassData(passName)
 				if okGet and type(passData) == "table" then
-					collectDynamicPassItems(passName, passData, toBuy, seen)
+					collectClaimedIds(passData, claimedSet, {})
 				end
 
-				-- Sort cheapest first and buy all affordable
-				table.sort(toBuy, function(a, b)
-					return (tonumber(a.Cost.A) or math.huge) < (tonumber(b.Cost.A) or math.huge)
+				local toClaim, seen = {}, {}
+				-- 1. Configured items for this pass
+				for _, item in cfg.Items do
+					if (item.Pass == nil or item.Pass == passName) and item.Id and not claimedSet[tostring(item.Id)] and isSafeClaimableCost(item.Cost, item.Side, item) then
+						local idStr = tostring(item.Id)
+						seen[idStr] = true
+						table.insert(toClaim, { Pass = passName, Id = idStr, Side = item.Side or "E", Cost = item.Cost, Entry = item })
+					end
+				end
+				-- 2. Full catalog from __DIRECTORY.EventPasses / SeasonPasses
+				local dirTbl = loadDirectoryPassTable(passName)
+				if dirTbl then
+					collectPassItemsRecursive(passName, dirTbl, toClaim, seen, claimedSet, {}, nil)
+				end
+				-- 3. Any dynamic items returned directly by EventPass_Get
+				if okGet and type(passData) == "table" then
+					collectPassItemsRecursive(passName, passData, toClaim, seen, claimedSet, {}, nil)
+				end
+
+				-- Sort free & cheapest first, then claim/buy all affordable
+				table.sort(toClaim, function(a, b)
+					local ca = if type(a.Cost) == "table" then (tonumber(a.Cost.A or a.Cost.Amount) or 0) else 0
+					local cb = if type(b.Cost) == "table" then (tonumber(b.Cost.A or b.Cost.Amount) or 0) else 0
+					return ca < cb
 				end)
 
-				for _, item in toBuy do
+				for _, item in toClaim do
 					if State.Destroyed or not worker.Running then
 						break
 					end
-					local ok = EventPass.buyItem(item.Pass, item.Id, item.Side, item.Cost)
+					local ok = EventPass.buyItem(item.Pass, item.Id, item.Side, item.Cost, item.Entry)
 					if ok and cfg.BuyDelay > 0 then
 						task.wait(cfg.BuyDelay)
 					end
 				end
 			end
+
+			-- Also click any visible free Season/Event Pass Claim buttons
+			EventPass.claimVisibleButtons()
 			task.wait(cfg.Interval)
 		end
 	end)
