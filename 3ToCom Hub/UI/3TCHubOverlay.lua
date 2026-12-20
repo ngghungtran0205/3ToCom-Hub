@@ -230,10 +230,9 @@ local Config = {
 		AutoRoll = true,
 		RollToggleKey = Enum.KeyCode.Semicolon,
 		RollRemoteName = "QW_Tick", -- verified
-		ClickRollButton = true, -- also triggers the in-game "Roll!" GuiButton alongside QW_Tick
 		RollInterval = 0.25,
 		DisableRollVisuals = true,
-		RollVisualKeywords = { "cutscene", "eggopen", "hatch", "animation", "spinner", "rngroll", "auraroll" },
+		RollVisualKeywords = { "roll", "rngroll", "auraroll", "cutscene", "eggopen", "hatch", "spinner" },
 		EventCurrencyKeywords = { "christmasrngcoins", "christmas", "gingerbread", "snowflake", "candy", "event", "rng" },
 		MinCurrency = 0,
 		Debug = false,
@@ -2758,35 +2757,28 @@ do
 		if State.Destroyed then
 			return false, "destroyed"
 		end
-		local clicked = if cfg.ClickRollButton then ChristmasRng.clickRollButton() else false
-		local remote = Util.getRemote(cfg.RollRemoteName, 0)
-		local okRemote, res = false, nil
-		if remote then
-			okRemote, res = Util.callRemote(remote)
+		local remote = Util.getRemote(cfg.RollRemoteName, 10)
+		if not remote then
+			return false, "QW_Tick missing"
 		end
-		Util.log(cfg.Debug, "[AutoChristmasRoll]", "roll | clickedBtn:", clicked, "| qwTick:", okRemote, "| res:", res)
-		return (clicked or okRemote), res
+		return Util.callRemote(remote)
 	end
 
 	ChristmasRng.RollWorker = Util.createWorker("AutoChristmasRoll", function(worker)
 		if cfg.DisableRollVisuals then
 			ChristmasRng.setVisualsDisabled(true)
 		end
-		local remote = Util.getRemote(cfg.RollRemoteName, 5)
-		local cachedRollBtn = nil
-		print("[AutoChristmasRoll] loaded | toggle:", cfg.RollToggleKey.Name, "| visualsOff:", cfg.DisableRollVisuals, "| qwTick:", remote ~= nil)
+		local remote = Util.getRemote(cfg.RollRemoteName, 10)
+		if State.Destroyed or not remote then
+			if not State.Destroyed then
+				warn("[AutoChristmasRoll] QW_Tick missing — disabled.")
+			end
+			worker.Running = false
+			return
+		end
+		print("[AutoChristmasRoll] loaded | toggle:", cfg.RollToggleKey.Name, "| visualsOff:", cfg.DisableRollVisuals)
 		while not State.Destroyed and worker.Running do
-			if cfg.ClickRollButton then
-				if not cachedRollBtn or cachedRollBtn.Parent == nil or not cachedRollBtn.Visible then
-					cachedRollBtn = ChristmasRng.findRollButton()
-				end
-				if cachedRollBtn then
-					Util.clickGuiButton(cachedRollBtn)
-				end
-			end
-			if remote then
-				Util.callRemote(remote)
-			end
+			Util.callRemote(remote)
 			task.wait(cfg.RollInterval)
 		end
 	end, function()

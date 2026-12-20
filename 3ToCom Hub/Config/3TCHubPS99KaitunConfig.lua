@@ -100,7 +100,6 @@ getgenv().TCHubPS99Kaitun = {
 		["AutoZone"] = true,
 		["AutoRoll"] = true,
 		["AutoFactory"] = true,
-		["ClickRollButton"] = true,
 		["DisableRollVisuals"] = true,
 		["UpgradeIds"] = { 1, 2, 3, 4, 5, 6 },
 		["MinCurrency"] = 0,
