@@ -1,0 +1,1093 @@
+--!nocheck
+-- 3TC Hub — KaitunPS99EventSource.lua (Idiomatic Luau)
+-- Standalone PS99 Select Starter Pet + ChristmasRNG Event Automation
+-- Verified Remotes:
+--   Pick Starter Pets                :InvokeServer("Cat")
+--   QW_Tick                          :InvokeServer()
+--   Instancing_InvokeCustomFromClient:InvokeServer("ChristmasRng", "EW_Allocate", slot)
+--   Instancing_InvokeCustomFromClient:InvokeServer("ChristmasRng", "YB_Bind", stationIdx, { petUid })
+--   InstanceZones_RequestPurchase    :InvokeServer("ChristmasRng", zoneIdx, cost)
+--   EventPass_Get / EventPass_Buy    :InvokeServer(passName, ...)
+
+repeat task.wait() until game:IsLoaded()
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local VirtualUser = game:GetService("VirtualUser")
+
+local localPlayer = Players.LocalPlayer
+while not localPlayer do
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	localPlayer = Players.LocalPlayer
+end
+
+-- ============================================================================
+-- CONFIGURATION (override via getgenv().KaitunPS99Event before running)
+-- ============================================================================
+local Config = {
+	AntiAFK = true,
+	LockFps = true,
+	TargetFps = 30,
+	Debug = false,
+
+	StarterPet = {
+		Enabled = true,
+		PetName = "Cat", -- e.g. "Cat" or "Dog"
+		RemoteName = "Pick Starter Pets", -- verified
+		AutoEquipBest = true,
+		EquipBestInterval = 5.0,
+		EquipBestKeywords = { "equip best", "equipbest" },
+	},
+
+	ChristmasRng = {
+		InstanceName = "ChristmasRng",
+		RngEggDirectoryName = "RngEgg | ChristmasRng",
+		RemoteName = "Instancing_InvokeCustomFromClient", -- verified
+
+		-- Auto Join ChristmasRNG portal
+		AutoJoin = true,
+		JoinRetries = 3,
+		JoinVerifyDelay = 1.5,
+		JoinRemoteName = nil, -- unverified; touches physical portal when nil
+
+		-- Auto Roll (verified QW_Tick — pure remote rolling)
+		AutoRoll = true,
+		RollToggleKey = Enum.KeyCode.Semicolon,
+		RollRemoteName = "QW_Tick", -- verified
+		RollInterval = 0.25,
+		DisableRollVisuals = true,
+		RollVisualKeywords = { "roll", "rngroll", "auraroll", "cutscene", "eggopen", "hatch", "spinner" },
+
+		-- Auto Upgrade ("EventUpgrade" tag + EW_Allocate, buy all when affordable)
+		AutoUpgrade = true,
+		UpgradeToggleKey = Enum.KeyCode.Minus,
+		UpgradeActionName = "EW_Allocate", -- verified
+		UpgradeTags = { "EventUpgrade" }, -- verified
+		UpgradeCostAttrs = { "Cost", "Price", "UpgradeCost", "Coins" },
+		UpgradeIds = { 1, 2, 3, 4, 5, 6 },
+		UpgradeInterval = 1.5,
+		UpgradeDelay = 0.2,
+		MaxBuyAllPerPass = 10,
+
+		-- Auto Open Zone in ChristmasRNG (verified InstanceZones_RequestPurchase)
+		AutoZone = true,
+		ZoneToggleKey = Enum.KeyCode.Quote,
+		ZoneRemoteName = "InstanceZones_RequestPurchase", -- verified
+		ZoneInterval = 2.0,
+		InstanceZones = {
+			{ Index = 2, Cost = 45000 },
+		},
+
+		-- Auto Peppermint Factory (verified YB_Bind)
+		AutoFactory = true,
+		FactoryToggleKey = Enum.KeyCode.Slash,
+		FactoryActionName = "YB_Bind", -- verified
+		FactoryStations = { 1, 2, 3, 4 },
+		FactoryInterval = 5.0,
+		FactoryPetUids = {}, -- empty = auto-read from Save.Inventory.Pet
+
+		-- Auto Farm All 26 Pets & keep farming until event ends
+		AutoFarmAllPets = true,
+		FarmToggleKey = Enum.KeyCode.BackSlash,
+		FarmCheckInterval = 5.0,
+		KeepFarmingUntilEventEnd = true,
+		TargetPets = {
+			"Festive Dog",
+			"Jolly Husky",
+			"Cookie Mouse",
+			"Jolly Owl",
+			"Nightcap Sloth",
+			"Gingerbread Dragon",
+			"Festive Elf",
+			"Present Dog",
+			"Candycane Kraken",
+			"Frostbite Deer",
+			"Reindeer Agony",
+			"Sleigh Cat",
+			"Baker Crocodile",
+			"Holly Hedgehog",
+			"Nice Cat",
+			"Krampus Hound",
+			"Huge Blizzard Lion",
+			"Huge Solstice Phoenix",
+			"Huge Harmony Owl",
+			"Huge Gumdrop Penguin",
+			"Huge Wishful Pegasus",
+			"Huge Enchanted Stag",
+			"Huge Plenty Fox",
+			"Titanic Arcane Aurora Cat",
+			"Titanic Arcane Miracle Cat",
+			"Gargantuan Wonderland Mammoth",
+		},
+
+		EventCurrencyKeywords = { "christmasrngcoins", "christmas", "gingerbread", "snowflake", "candy", "event", "rng" },
+		MinCurrency = 0,
+	},
+
+	EventPass = {
+		Enabled = true,
+		ToggleKey = Enum.KeyCode.Comma,
+		Interval = 3.0,
+		BuyDelay = 0.2,
+		Tags = { "EventPasses" }, -- verified
+		PassNames = { "Winter 2026" },
+		GetRemoteName = "EventPass_Get", -- verified
+		BuyRemoteName = "EventPass_Buy", -- verified
+		Items = {
+			{
+				Pass = "Winter 2026",
+				Id = "w2_coins10k",
+				Side = "E",
+				Cost = {
+					A = 10000,
+					S = "E",
+					T = 1,
+					C = "Currency",
+					I = "ChristmasRngCoins",
+				},
+			},
+		},
+	},
+}
+
+-- ============================================================================
+-- RUNTIME STATE & USER CONFIG MERGE
+-- ============================================================================
+local env = if typeof(getgenv) == "function" then getgenv() else nil
+if env and typeof(env.KaitunPS99EventAPI) == "table" and typeof(env.KaitunPS99EventAPI.Destroy) == "function" then
+	pcall(env.KaitunPS99EventAPI.Destroy)
+end
+
+local function applyOverrides(dst, src)
+	if type(src) ~= "table" then
+		return
+	end
+	for k, v in src do
+		if type(v) == "table" and type(dst[k]) == "table" and #v == 0 then
+			applyOverrides(dst[k], v)
+		elseif dst[k] ~= nil then
+			dst[k] = v
+		end
+	end
+end
+
+if env and type(env.KaitunPS99Event) == "table" then
+	applyOverrides(Config, env.KaitunPS99Event)
+end
+
+local State = {
+	Destroyed = false,
+	RollVisualsDisabled = false,
+	Conns = {},
+	RollVisualConns = {},
+	Workers = {},
+}
+
+local Cache = {
+	EventUpgrades = {},
+	PurchasedZones = {},
+	BoundStations = {},
+	EventPasses = {},
+	ClaimedPassItems = {},
+	SuppressedGuis = {},
+}
+
+local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24 }
+local hasFireTouch = typeof(firetouchinterest) == "function"
+
+-- ============================================================================
+-- UTILITIES
+-- ============================================================================
+local Util = {}
+
+function Util.trackConn(conn)
+	table.insert(State.Conns, conn)
+	return conn
+end
+
+function Util.log(tag, ...)
+	if Config.Debug then
+		print(tag, ...)
+	end
+end
+
+function Util.getRemote(name, timeout)
+	if not name or name == "" then
+		return nil
+	end
+	local net = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", timeout or 5)
+	if not net then
+		return nil
+	end
+	return net:FindFirstChild(name) or (if (timeout or 0) > 0 then net:WaitForChild(name, timeout) else nil)
+end
+
+function Util.callRemote(remote, ...)
+	if not remote then
+		return false, "missing remote"
+	end
+	if remote:IsA("RemoteFunction") then
+		return pcall(remote.InvokeServer, remote, ...)
+	elseif remote:IsA("RemoteEvent") then
+		local ok, err = pcall(remote.FireServer, remote, ...)
+		return ok, err
+	end
+	return false, "unsupported remote class"
+end
+
+function Util.parseNumber(raw)
+	if type(raw) == "number" then
+		return raw
+	end
+	if type(raw) ~= "string" then
+		return nil
+	end
+	local clean = raw:lower():gsub("[,%s]", "")
+	local numStr, suf = clean:match("([%d%.]+)(%a*)")
+	local n = tonumber(numStr)
+	if not n then
+		return nil
+	end
+	return n * (SUFFIX[suf] or 1)
+end
+
+function Util.getRootPart()
+	local char = localPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	return if root and root:IsA("BasePart") then root else nil
+end
+
+function Util.getSaveData()
+	local lib = ReplicatedStorage:FindFirstChild("Library")
+	local client = lib and lib:FindFirstChild("Client")
+	local saveMod = client and client:FindFirstChild("Save")
+	if saveMod and saveMod:IsA("ModuleScript") then
+		local okReq, Save = pcall(require, saveMod)
+		if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+			local okGet, data = pcall(Save.Get)
+			if okGet and type(data) == "table" then
+				return data
+			end
+		end
+	end
+	return nil
+end
+
+function Util.clickGuiButton(btn)
+	if not btn or not btn:IsA("GuiButton") then
+		return false
+	end
+	if typeof(firesignal) == "function" then
+		local ok1 = pcall(firesignal, btn.MouseButton1Click)
+		local ok2 = pcall(firesignal, btn.Activated)
+		if ok1 or ok2 then
+			return true
+		end
+	end
+	if typeof(getconnections) == "function" then
+		local fired = false
+		for _, sig in { btn.MouseButton1Click, btn.Activated } do
+			local okConns, conns = pcall(getconnections, sig)
+			if okConns and type(conns) == "table" then
+				for _, conn in conns do
+					if typeof(conn.Fire) == "function" then
+						pcall(conn.Fire, conn)
+						fired = true
+					elseif typeof(conn.Function) == "function" then
+						pcall(conn.Function)
+						fired = true
+					end
+				end
+			end
+		end
+		if fired then
+			return true
+		end
+	end
+	return false
+end
+
+function Util.touchPart(part, offset)
+	local root = Util.getRootPart()
+	if not root or not part or not part:IsA("BasePart") then
+		return false
+	end
+	if hasFireTouch then
+		pcall(firetouchinterest, root, part, false)
+		task.wait(0.05)
+		pcall(firetouchinterest, root, part, true)
+		return true
+	end
+	root.CFrame = CFrame.new(part.Position + (offset or Vector3.new(0, 3, 0)))
+	return true
+end
+
+function Util.createWorker(name, runFn, onStop)
+	local worker = { Name = name, Running = false }
+	function worker.Start()
+		if State.Destroyed or worker.Running then
+			return
+		end
+		worker.Running = true
+		task.spawn(function()
+			runFn(worker)
+			worker.Running = false
+			if onStop then
+				pcall(onStop)
+			end
+		end)
+	end
+	function worker.Stop()
+		if not worker.Running then
+			return
+		end
+		worker.Running = false
+		if onStop then
+			pcall(onStop)
+		end
+	end
+	function worker.Set(enabled)
+		if enabled then
+			worker.Start()
+		else
+			worker.Stop()
+		end
+	end
+	function worker.Toggle()
+		worker.Set(not worker.Running)
+		print("[" .. name .. "]", worker.Running and "ON" or "OFF")
+	end
+	function worker.IsRunning()
+		return worker.Running
+	end
+	table.insert(State.Workers, worker)
+	return worker
+end
+
+-- ============================================================================
+-- ANTI-AFK & FPS CAP
+-- ============================================================================
+if Config.AntiAFK then
+	Util.trackConn(localPlayer.Idled:Connect(function()
+		if State.Destroyed then
+			return
+		end
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+	end))
+end
+
+if Config.LockFps and typeof(setfpscap) == "function" then
+	pcall(setfpscap, tonumber(Config.TargetFps) or 30)
+end
+
+-- ============================================================================
+-- SELECT STARTER PET & AUTO EQUIP BEST
+-- ============================================================================
+local StarterPet = {}
+do
+	local cfg = Config.StarterPet
+
+	function StarterPet.pick(petName)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local chosen = petName or cfg.PetName or "Cat"
+		local remote = Util.getRemote(cfg.RemoteName, 10)
+		if not remote then
+			return false, "Pick Starter Pets remote missing"
+		end
+		local ok, res = Util.callRemote(remote, chosen)
+		print("[StarterPet] pick:", chosen, "| ok:", ok, "| res:", res)
+		return ok, res
+	end
+
+	function StarterPet.equipBestNow()
+		local playerGui = localPlayer:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return false
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") then
+				local combined = desc.Name:lower()
+				if desc:IsA("TextButton") then
+					combined ..= " " .. desc.Text:lower()
+				end
+				for _, child in desc:GetChildren() do
+					if child:IsA("TextLabel") then
+						combined ..= " " .. child.Text:lower()
+					end
+				end
+				for _, kw in cfg.EquipBestKeywords do
+					if string.find(combined, kw, 1, true) then
+						return Util.clickGuiButton(desc)
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	StarterPet.EquipBestWorker = Util.createWorker("AutoEquipBest", function(worker)
+		while not State.Destroyed and worker.Running do
+			StarterPet.equipBestNow()
+			task.wait(cfg.EquipBestInterval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- CHRISTMAS RNG EVENT MODULE
+-- ============================================================================
+local ChristmasRng = {}
+do
+	local cfg = Config.ChristmasRng
+
+	local function matchesKeyword(str, keywords)
+		local lower = str:lower()
+		for _, kw in keywords do
+			if string.find(lower, kw, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	function ChristmasRng.getCurrency()
+		-- 1. Try Save.Get().Inventory.Currency for ChristmasRngCoins
+		local data = Util.getSaveData()
+		local inv = data and data.Inventory
+		local currencies = type(inv) == "table" and inv.Currency
+		if type(currencies) == "table" then
+			for _, item in currencies do
+				if type(item) == "table" and type(item.id) == "string" and matchesKeyword(item.id, cfg.EventCurrencyKeywords) then
+					local amt = tonumber(item._am) or tonumber(item.Amount) or 1
+					return amt
+				end
+			end
+		end
+		-- 2. Fallback: scan "Currency"-tagged UI labels
+		local best = nil
+		for _, inst in CollectionService:GetTagged("Currency") do
+			if inst:IsA("TextLabel") or inst:IsA("TextButton") then
+				if matchesKeyword(inst:GetFullName(), cfg.EventCurrencyKeywords) then
+					local val = Util.parseNumber(inst.Text)
+					if val and (not best or val > best) then
+						best = val
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	function ChristmasRng.isEventActive()
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local rngEggs = dir and dir:FindFirstChild("RngEggs")
+		if rngEggs and rngEggs:FindFirstChild(cfg.RngEggDirectoryName) then
+			return true
+		end
+		local things = workspace:FindFirstChild("__THINGS")
+		local instances = things and things:FindFirstChild("Instances")
+		if instances and instances:FindFirstChild(cfg.InstanceName) then
+			return true
+		end
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active and active:FindFirstChild(cfg.InstanceName) then
+			return true
+		end
+		return false
+	end
+
+	function ChristmasRng.isInInstance()
+		local target = cfg.InstanceName:lower()
+		for _, attr in { "CurrentInstance", "Instance", "ActiveInstance" } do
+			local v = localPlayer:GetAttribute(attr)
+			if v ~= nil and string.find(tostring(v):lower(), target, 1, true) then
+				return true
+			end
+		end
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active then
+			for _, child in active:GetChildren() do
+				if string.find(child.Name:lower(), "christmas", 1, true) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	function ChristmasRng.join()
+		if State.Destroyed then
+			return false
+		end
+		if ChristmasRng.isInInstance() then
+			return true
+		end
+		if cfg.JoinRemoteName then
+			local remote = Util.getRemote(cfg.JoinRemoteName, 0)
+			if remote and Util.callRemote(remote, cfg.InstanceName) then
+				return true
+			end
+		end
+		local things = workspace:FindFirstChild("__THINGS")
+		local roots = {
+			things and things:FindFirstChild("Instances"),
+			things and things:FindFirstChild("__INSTANCE_CONTAINER"),
+			workspace:FindFirstChild("Instances"),
+		}
+		for _, root in roots do
+			if root then
+				for _, child in root:GetChildren() do
+					if string.find(child.Name:lower(), "christmas", 1, true) then
+						local portal = child:FindFirstChild("Enter", true)
+							or child:FindFirstChild("Entrance", true)
+							or child:FindFirstChild("Portal", true)
+							or child:FindFirstChild("Teleport", true)
+						if portal and portal:IsA("BasePart") then
+							return Util.touchPart(portal)
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	-- Visual suppression for roll animations
+	local function suppressGuiIfMatch(inst)
+		if not State.RollVisualsDisabled then
+			return
+		end
+		if (inst:IsA("ScreenGui") or inst:IsA("GuiObject")) and matchesKeyword(inst.Name, cfg.RollVisualKeywords) then
+			if Cache.SuppressedGuis[inst] == nil then
+				if inst:IsA("ScreenGui") then
+					Cache.SuppressedGuis[inst] = inst.Enabled
+					inst.Enabled = false
+				else
+					Cache.SuppressedGuis[inst] = inst.Visible
+					inst.Visible = false
+				end
+			end
+		end
+	end
+
+	function ChristmasRng.setVisualsDisabled(disabled)
+		State.RollVisualsDisabled = disabled and true or false
+		for _, conn in State.RollVisualConns do
+			if conn.Connected then
+				conn:Disconnect()
+			end
+		end
+		table.clear(State.RollVisualConns)
+
+		if not State.RollVisualsDisabled then
+			for inst, orig in Cache.SuppressedGuis do
+				if inst and inst.Parent then
+					if inst:IsA("ScreenGui") then
+						inst.Enabled = orig
+					elseif inst:IsA("GuiObject") then
+						inst.Visible = orig
+					end
+				end
+			end
+			table.clear(Cache.SuppressedGuis)
+			return
+		end
+
+		local playerGui = localPlayer:FindFirstChild("PlayerGui")
+		if playerGui then
+			for _, desc in playerGui:GetDescendants() do
+				suppressGuiIfMatch(desc)
+			end
+			table.insert(State.RollVisualConns, playerGui.DescendantAdded:Connect(suppressGuiIfMatch))
+		end
+	end
+
+	-- 1. Auto Roll (pure QW_Tick)
+	function ChristmasRng.rollOnce()
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local remote = Util.getRemote(cfg.RollRemoteName, 10)
+		if not remote then
+			return false, "QW_Tick missing"
+		end
+		return Util.callRemote(remote)
+	end
+
+	ChristmasRng.RollWorker = Util.createWorker("ChristmasRoll", function(worker)
+		if cfg.DisableRollVisuals then
+			ChristmasRng.setVisualsDisabled(true)
+		end
+		local remote = Util.getRemote(cfg.RollRemoteName, 10)
+		if State.Destroyed or not remote then
+			warn("[ChristmasRoll] QW_Tick missing — disabled.")
+			worker.Running = false
+			return
+		end
+		print("[ChristmasRoll] loaded | toggle:", cfg.RollToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			Util.callRemote(remote)
+			task.wait(cfg.RollInterval)
+		end
+	end, function()
+		if State.RollVisualsDisabled then
+			ChristmasRng.setVisualsDisabled(false)
+		end
+	end)
+
+	-- 2. Auto Upgrade ("EventUpgrade" tag + EW_Allocate, buy-all)
+	local function getUpgradeTargets()
+		local list, seen = {}, {}
+		for _, tag in cfg.UpgradeTags do
+			for _, inst in CollectionService:GetTagged(tag) do
+				local slot = tonumber(inst:GetAttribute("Slot") or inst:GetAttribute("UpgradeId") or inst:GetAttribute("Id") or inst.Name:match("%d+"))
+				if slot and not seen[slot] then
+					seen[slot] = true
+					local cost = nil
+					for _, attr in cfg.UpgradeCostAttrs do
+						local v = Util.parseNumber(inst:GetAttribute(attr))
+						if v then
+							cost = v
+							break
+						end
+					end
+					table.insert(list, { slot = slot, cost = cost })
+				end
+			end
+		end
+		for _, id in cfg.UpgradeIds do
+			if not seen[id] then
+				seen[id] = true
+				table.insert(list, { slot = id, cost = nil })
+			end
+		end
+		table.sort(list, function(a, b)
+			return (a.cost or math.huge) < (b.cost or math.huge)
+		end)
+		return list
+	end
+
+	function ChristmasRng.upgradeOnce(slotId, knownCost)
+		local cur = ChristmasRng.getCurrency()
+		if cur ~= nil then
+			if cur < cfg.MinCurrency then
+				return false, "below min currency"
+			end
+			if knownCost and cur < knownCost then
+				return false, "not enough currency"
+			end
+		end
+		local remote = Util.getRemote(cfg.RemoteName, 10)
+		if not remote then
+			return false, "remote missing"
+		end
+		local ok, res = Util.callRemote(remote, cfg.InstanceName, cfg.UpgradeActionName, slotId)
+		Util.log("[ChristmasUpgrade]", "slot", slotId, "| ok:", ok, "| res:", res)
+		return ok, res
+	end
+
+	ChristmasRng.UpgradeWorker = Util.createWorker("ChristmasUpgrade", function(worker)
+		if not Util.getRemote(cfg.RemoteName, 10) then
+			warn("[ChristmasUpgrade] Instancing_InvokeCustomFromClient missing — disabled.")
+			worker.Running = false
+			return
+		end
+		print("[ChristmasUpgrade] loaded | toggle:", cfg.UpgradeToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			local bought = 0
+			for _, entry in getUpgradeTargets() do
+				if State.Destroyed or not worker.Running or bought >= cfg.MaxBuyAllPerPass then
+					break
+				end
+				while not State.Destroyed and worker.Running and bought < cfg.MaxBuyAllPerPass do
+					local ok, res = ChristmasRng.upgradeOnce(entry.slot, entry.cost)
+					bought += 1
+					if cfg.UpgradeDelay > 0 then
+						task.wait(cfg.UpgradeDelay)
+					end
+					if not ok or res == false or res == nil then
+						break
+					end
+				end
+			end
+			task.wait(cfg.UpgradeInterval)
+		end
+	end)
+
+	-- 3. Auto Open Zone in ChristmasRNG (InstanceZones_RequestPurchase)
+	function ChristmasRng.buyZoneOnce(zoneIndex, price)
+		local key = cfg.InstanceName .. "::" .. tostring(zoneIndex)
+		if Cache.PurchasedZones[key] then
+			return false, "already unlocked"
+		end
+		local cur = ChristmasRng.getCurrency()
+		if cur ~= nil and price and cur < price then
+			return false, "not enough currency"
+		end
+		local remote = Util.getRemote(cfg.ZoneRemoteName, 10)
+		if not remote then
+			return false, "InstanceZones_RequestPurchase missing"
+		end
+		local ok, res = Util.callRemote(remote, cfg.InstanceName, zoneIndex, price)
+		Util.log("[ChristmasZone]", "zone", zoneIndex, "cost", price, "| ok:", ok, "| res:", res)
+		if ok and res == true then
+			Cache.PurchasedZones[key] = true
+		end
+		return ok, res
+	end
+
+	ChristmasRng.ZoneWorker = Util.createWorker("ChristmasZone", function(worker)
+		if not Util.getRemote(cfg.ZoneRemoteName, 10) then
+			warn("[ChristmasZone] InstanceZones_RequestPurchase missing — disabled.")
+			worker.Running = false
+			return
+		end
+		print("[ChristmasZone] loaded | toggle:", cfg.ZoneToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			for _, entry in cfg.InstanceZones do
+				if State.Destroyed or not worker.Running then
+					break
+				end
+				ChristmasRng.buyZoneOnce(entry.Index, entry.Cost)
+			end
+			task.wait(cfg.ZoneInterval)
+		end
+	end)
+
+	-- 4. Auto Peppermint Factory (YB_Bind)
+	local function collectPetUids()
+		if #cfg.FactoryPetUids > 0 then
+			return cfg.FactoryPetUids
+		end
+		local list = {}
+		local data = Util.getSaveData()
+		local inv = data and data.Inventory
+		local petInv = type(inv) == "table" and inv.Pet
+		if type(petInv) == "table" then
+			for uid in petInv do
+				table.insert(list, tostring(uid))
+			end
+		end
+		return list
+	end
+
+	function ChristmasRng.bindFactoryPet(stationIndex, petUid)
+		local remote = Util.getRemote(cfg.RemoteName, 10)
+		if not remote then
+			return false, "remote missing"
+		end
+		local uid = petUid
+		if not uid then
+			local uids = collectPetUids()
+			uid = uids[((stationIndex - 1) % math.max(1, #uids)) + 1]
+		end
+		if not uid then
+			return false, "no pet UID"
+		end
+		local ok, res = Util.callRemote(remote, cfg.InstanceName, cfg.FactoryActionName, stationIndex, { uid })
+		Util.log("[PeppermintFactory]", "station", stationIndex, "pet", uid, "| ok:", ok, "| res:", res)
+		if ok and res ~= false then
+			Cache.BoundStations[stationIndex] = uid
+		end
+		return ok, res
+	end
+
+	ChristmasRng.FactoryWorker = Util.createWorker("PeppermintFactory", function(worker)
+		if not Util.getRemote(cfg.RemoteName, 10) then
+			warn("[PeppermintFactory] Instancing_InvokeCustomFromClient missing — disabled.")
+			worker.Running = false
+			return
+		end
+		print("[PeppermintFactory] loaded | toggle:", cfg.FactoryToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			local uids = collectPetUids()
+			if #uids > 0 then
+				for i, station in cfg.FactoryStations do
+					if State.Destroyed or not worker.Running then
+						break
+					end
+					if not Cache.BoundStations[station] then
+						ChristmasRng.bindFactoryPet(station, uids[((i - 1) % #uids) + 1])
+						task.wait(0.25)
+					end
+				end
+			end
+			task.wait(cfg.FactoryInterval)
+		end
+	end)
+
+	-- 5. Pet Progress Tracker & Farm-Until-Event-End Orchestrator
+	function ChristmasRng.getPetProgress()
+		local ownedSet = {}
+		local data = Util.getSaveData()
+		local inv = data and data.Inventory
+		local petInv = type(inv) == "table" and inv.Pet
+		if type(petInv) == "table" then
+			for _, entry in petInv do
+				if type(entry) == "table" and type(entry.id) == "string" then
+					ownedSet[entry.id] = true
+				end
+			end
+		end
+		local owned, missing = 0, {}
+		for _, petName in cfg.TargetPets do
+			if ownedSet[petName] then
+				owned += 1
+			else
+				table.insert(missing, petName)
+			end
+		end
+		return {
+			Owned = owned,
+			Total = #cfg.TargetPets,
+			Missing = missing,
+			AllOwned = (#cfg.TargetPets > 0 and owned >= #cfg.TargetPets),
+		}
+	end
+
+	ChristmasRng.FarmWorker = Util.createWorker("ChristmasFarm", function(worker)
+		print("[ChristmasFarm] loaded | toggle:", cfg.FarmToggleKey.Name, "| keepUntilEventEnd:", cfg.KeepFarmingUntilEventEnd)
+		local announcedAll = false
+		while not State.Destroyed and worker.Running do
+			if not ChristmasRng.isEventActive() then
+				print("[ChristmasFarm] Event ended — stopping ChristmasRNG workers.")
+				ChristmasRng.RollWorker.Stop()
+				ChristmasRng.UpgradeWorker.Stop()
+				ChristmasRng.ZoneWorker.Stop()
+				ChristmasRng.FactoryWorker.Stop()
+				worker.Running = false
+				break
+			end
+			if cfg.AutoRoll and not ChristmasRng.RollWorker.IsRunning() then ChristmasRng.RollWorker.Start() end
+			if cfg.AutoUpgrade and not ChristmasRng.UpgradeWorker.IsRunning() then ChristmasRng.UpgradeWorker.Start() end
+			if cfg.AutoZone and not ChristmasRng.ZoneWorker.IsRunning() then ChristmasRng.ZoneWorker.Start() end
+			if cfg.AutoFactory and not ChristmasRng.FactoryWorker.IsRunning() then ChristmasRng.FactoryWorker.Start() end
+
+			local prog = ChristmasRng.getPetProgress()
+			if prog.AllOwned then
+				if not announcedAll then
+					announcedAll = true
+					print(string.format("[ChristmasFarm] Owned %d/%d pets — %s", prog.Owned, prog.Total, if cfg.KeepFarmingUntilEventEnd then "keeping farm active until event ends!" else "done!"))
+				end
+				if not cfg.KeepFarmingUntilEventEnd then
+					worker.Running = false
+					break
+				end
+			end
+			task.wait(cfg.FarmCheckInterval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- EVENT PASS / SEASON PASS AUTO-CLAIM (FREE & CURRENCY ONLY, NEVER ROBUX)
+-- ============================================================================
+local EventPass = {}
+do
+	local cfg = Config.EventPass
+
+	local function isRobux(side, entry, cost)
+		local s = tostring(side or ""):lower()
+		if s == "robux" or s == "paid" or s == "premium" or s == "p" or s == "r" then
+			return true
+		end
+		if type(entry) == "table" and (entry.ProductId or entry.DevProduct or entry.Gamepass or entry.Robux or entry.Paid == true or entry.Premium == true) then
+			return true
+		end
+		if type(cost) == "table" then
+			local c = tostring(cost.C or cost.Class or ""):lower()
+			if c == "robux" or c == "product" or c == "devproduct" or c == "gamepass" or cost.ProductId or cost.DevProduct then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isSafeCost(cost, side, entry)
+		if isRobux(side, entry, cost) then
+			return false
+		end
+		if cost == nil then
+			return true
+		end
+		if type(cost) ~= "table" then
+			return tonumber(cost) == 0
+		end
+		local c = tostring(cost.C or cost.Class or ""):lower()
+		if c == "free" then
+			return true
+		end
+		return (c == "currency" or c == "") and tonumber(cost.A or cost.Amount) ~= nil
+	end
+
+	function EventPass.buyItem(passName, itemId, side, costInfo, entry)
+		if State.Destroyed or not isSafeCost(costInfo, side, entry) then
+			return false
+		end
+		local key = passName .. "::" .. tostring(itemId)
+		if Cache.ClaimedPassItems[key] then
+			return false
+		end
+		if type(costInfo) == "table" then
+			local amt = tonumber(costInfo.A or costInfo.Amount) or 0
+			local cur = ChristmasRng.getCurrency()
+			if cur ~= nil and amt > 0 and cur < amt then
+				return false
+			end
+		end
+		local remote = Util.getRemote(cfg.BuyRemoteName, 10)
+		if not remote then
+			return false
+		end
+		local resolvedSide = side or (type(costInfo) == "table" and costInfo.S) or "E"
+		local ok, res
+		if costInfo ~= nil then
+			ok, res = Util.callRemote(remote, passName, itemId, resolvedSide, costInfo)
+		else
+			ok, res = Util.callRemote(remote, passName, itemId, resolvedSide)
+		end
+		if ok and res ~= false and res ~= nil then
+			Cache.ClaimedPassItems[key] = true
+			return true
+		end
+		return false
+	end
+
+	EventPass.Worker = Util.createWorker("EventPass", function(worker)
+		local getRemote = Util.getRemote(cfg.GetRemoteName, 10)
+		if not Util.getRemote(cfg.BuyRemoteName, 10) then
+			warn("[EventPass] EventPass_Buy missing — disabled.")
+			worker.Running = false
+			return
+		end
+		print("[EventPass] loaded | toggle:", cfg.ToggleKey.Name)
+		while not State.Destroyed and worker.Running do
+			for _, passName in cfg.PassNames do
+				if getRemote then
+					Util.callRemote(getRemote, passName)
+				end
+				for _, item in cfg.Items do
+					if State.Destroyed or not worker.Running then
+						break
+					end
+					if item.Pass == nil or item.Pass == passName then
+						if EventPass.buyItem(passName, item.Id, item.Side, item.Cost, item) and cfg.BuyDelay > 0 then
+							task.wait(cfg.BuyDelay)
+						end
+					end
+				end
+			end
+			task.wait(cfg.Interval)
+		end
+	end)
+end
+
+-- ============================================================================
+-- HOTKEYS, STARTUP & CLEANUP
+-- ============================================================================
+local keyBindings = {
+	[Config.ChristmasRng.RollToggleKey] = ChristmasRng.RollWorker.Toggle,
+	[Config.ChristmasRng.UpgradeToggleKey] = ChristmasRng.UpgradeWorker.Toggle,
+	[Config.ChristmasRng.ZoneToggleKey] = ChristmasRng.ZoneWorker.Toggle,
+	[Config.ChristmasRng.FactoryToggleKey] = ChristmasRng.FactoryWorker.Toggle,
+	[Config.ChristmasRng.FarmToggleKey] = ChristmasRng.FarmWorker.Toggle,
+	[Config.EventPass.ToggleKey] = EventPass.Worker.Toggle,
+}
+
+Util.trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or State.Destroyed then
+		return
+	end
+	local fn = keyBindings[input.KeyCode]
+	if fn then
+		fn()
+	end
+end))
+
+local function destroyAll()
+	if State.Destroyed then
+		return
+	end
+	State.Destroyed = true
+	for _, worker in State.Workers do
+		worker.Stop()
+	end
+	ChristmasRng.setVisualsDisabled(false)
+	for _, conn in State.Conns do
+		if conn.Connected then
+			conn:Disconnect()
+		end
+	end
+	table.clear(State.Conns)
+	if env and env.KaitunPS99EventAPI then
+		env.KaitunPS99EventAPI = nil
+	end
+end
+
+-- Orchestrate: 1) Select Starter Pet -> 2) Join ChristmasRNG -> 3) Start Event Workers
+task.spawn(function()
+	if Config.StarterPet.Enabled then
+		StarterPet.pick(Config.StarterPet.PetName)
+	end
+	if Config.StarterPet.AutoEquipBest then
+		StarterPet.EquipBestWorker.Start()
+	end
+	if Config.ChristmasRng.AutoJoin and not ChristmasRng.isInInstance() then
+		for _ = 1, Config.ChristmasRng.JoinRetries do
+			if State.Destroyed or ChristmasRng.isInInstance() then
+				break
+			end
+			ChristmasRng.join()
+			task.wait(Config.ChristmasRng.JoinVerifyDelay)
+		end
+	end
+	if State.Destroyed then
+		return
+	end
+	if Config.ChristmasRng.AutoFarmAllPets then
+		ChristmasRng.FarmWorker.Start()
+	else
+		if Config.ChristmasRng.AutoRoll then ChristmasRng.RollWorker.Start() end
+		if Config.ChristmasRng.AutoUpgrade then ChristmasRng.UpgradeWorker.Start() end
+		if Config.ChristmasRng.AutoZone then ChristmasRng.ZoneWorker.Start() end
+		if Config.ChristmasRng.AutoFactory then ChristmasRng.FactoryWorker.Start() end
+	end
+	if Config.EventPass.Enabled then
+		EventPass.Worker.Start()
+	end
+end)
+
+local api = {
+	Config = Config,
+	PickStarterPet = StarterPet.pick,
+	EquipBestNow = StarterPet.equipBestNow,
+	JoinChristmasRng = ChristmasRng.join,
+	IsInChristmasRng = ChristmasRng.isInInstance,
+	IsChristmasEventActive = ChristmasRng.isEventActive,
+	GetChristmasCurrency = ChristmasRng.getCurrency,
+	GetChristmasPetProgress = ChristmasRng.getPetProgress,
+	RollOnce = ChristmasRng.rollOnce,
+	UpgradeOnce = ChristmasRng.upgradeOnce,
+	BuyZoneOnce = ChristmasRng.buyZoneOnce,
+	BindFactoryPet = ChristmasRng.bindFactoryPet,
+	BuyPassItem = EventPass.buyItem,
+	Destroy = destroyAll,
+}
+
+if env then
+	env.KaitunPS99EventAPI = api
+end
+
+print("[KaitunPS99EventSource] loaded successfully.")
+return api
