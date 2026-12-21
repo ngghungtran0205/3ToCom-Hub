@@ -68,6 +68,14 @@ local Config = {
 		UpgradeTags = { "EventUpgrade" }, -- verified
 		UpgradeCostAttrs = { "Cost", "Price", "UpgradeCost", "Coins" },
 		UpgradeIds = { 1, 2, 3, 4, 5, 6 },
+		UpgradePriority = {
+			{ "roll speed", "rollspeed", "speed" }, -- 1. Roll Speed
+			{ "auto roll", "autoroll" }, -- 2. Auto Roll
+			{ "lucky break", "luckybreak", "super lucky", "superlucky" }, -- 3. Lucky Break & Super Lucky
+			{ "double roll", "doubleroll" }, -- 4. Double Roll
+			{ "potion" }, -- 5. Potion
+			{ "jingle bell", "jinglebell", "jingle" }, -- 6. Jingle Bell
+		},
 		UpgradeInterval = 1.5,
 		UpgradeDelay = 0.2,
 		MaxBuyAllPerPass = 10,
@@ -646,7 +654,46 @@ do
 		end
 	end)
 
-	-- 2. Auto Upgrade ("EventUpgrade" tag + EW_Allocate, buy-all)
+	-- 2. Auto Upgrade ("EventUpgrade" tag + EW_Allocate, prioritized 1..6, buy-all when affordable)
+	local function getUpgradePriority(labelText)
+		if not labelText or labelText == "" or type(cfg.UpgradePriority) ~= "table" then
+			return 99
+		end
+		local lower = labelText:lower()
+		for prio, keywords in cfg.UpgradePriority do
+			if type(keywords) == "table" then
+				for _, kw in keywords do
+					if string.find(lower, kw:lower(), 1, true) then
+						return prio
+					end
+				end
+			elseif type(keywords) == "string" then
+				if string.find(lower, keywords:lower(), 1, true) then
+					return prio
+				end
+			end
+		end
+		return 99
+	end
+
+	local function readUpgradeLabel(inst)
+		local parts = { inst.Name }
+		for _, attr in { "DisplayName", "Title", "UpgradeName", "Name", "Upgrade", "Description" } do
+			local v = inst:GetAttribute(attr)
+			if v ~= nil and tostring(v) ~= "" then
+				table.insert(parts, tostring(v))
+			end
+		end
+		for _, desc in inst:GetDescendants() do
+			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+				if desc.Text ~= "" then
+					table.insert(parts, desc.Text)
+				end
+			end
+		end
+		return table.concat(parts, " ")
+	end
+
 	local function getUpgradeTargets()
 		local list, seen = {}, {}
 		for _, tag in cfg.UpgradeTags do
@@ -662,18 +709,36 @@ do
 							break
 						end
 					end
-					table.insert(list, { slot = slot, cost = cost })
+					local label = readUpgradeLabel(inst)
+					table.insert(list, {
+						slot = slot,
+						cost = cost,
+						priority = getUpgradePriority(label),
+						label = label,
+					})
 				end
 			end
 		end
 		for _, id in cfg.UpgradeIds do
 			if not seen[id] then
 				seen[id] = true
-				table.insert(list, { slot = id, cost = nil })
+				table.insert(list, {
+					slot = id,
+					cost = nil,
+					priority = 99,
+					label = tostring(id),
+				})
 			end
 		end
 		table.sort(list, function(a, b)
-			return (a.cost or math.huge) < (b.cost or math.huge)
+			if a.priority ~= b.priority then
+				return a.priority < b.priority
+			end
+			local ca, cb = a.cost or math.huge, b.cost or math.huge
+			if ca ~= cb then
+				return ca < cb
+			end
+			return a.slot < b.slot
 		end)
 		return list
 	end
