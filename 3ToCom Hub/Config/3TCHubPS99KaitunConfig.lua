@@ -41,6 +41,7 @@ getgenv().TCHubPS99Kaitun = {
 	["AutoZone"] = {
 		["Enabled"] = true,
 		["TeleportOnUnlock"] = true,
+		["AutoTeleportBestZone"] = true, -- auto-tele to highest unlocked zone to farm
 		["ZoneList"] = {}, -- empty = auto-discover from "Zone" tag
 	},
 

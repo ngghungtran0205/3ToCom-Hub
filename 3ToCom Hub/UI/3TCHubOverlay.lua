@@ -109,7 +109,9 @@ local Config = {
 		UnlockedAttrs = { "Unlocked", "Owned", "Purchased" },
 		ZoneList = {}, -- optional ordered list, e.g. { "Colorful Forest" }
 		SkipUnlocked = true,
-		TeleportOnUnlock = false,
+		TeleportOnUnlock = true,
+		AutoTeleportBestZone = true, -- auto-teleport to highest unlocked zone to farm
+		BestZoneMaxDistance = 85, -- re-teleport if player drifts farther than this from best zone
 		TeleportOffset = Vector3.new(0, 5, 0),
 		Debug = false,
 	},
@@ -733,7 +735,7 @@ do
 	centerStack.Name = "CenterStack"
 	centerStack.AnchorPoint = Vector2.new(0.5, 0.5)
 	centerStack.Position = UDim2.fromScale(0.5, 0.5)
-	centerStack.Size = UDim2.fromOffset(420, 180)
+	centerStack.Size = UDim2.fromOffset(560, 250)
 	centerStack.BackgroundTransparency = 1
 	centerStack.Visible = State.OverlayEnabled
 	centerStack.Parent = screenGui
@@ -757,6 +759,7 @@ do
 		lbl.TextSize = size
 		lbl.TextColor3 = color
 		lbl.TextTransparency = if State.OverlayEnabled then 0 else 1
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.Parent = centerStack
 		local stroke = addStroke(lbl, Color3.fromRGB(10, 14, 22), strokeThick, if State.OverlayEnabled then strokeTrans else 1)
 		return lbl, stroke
@@ -765,6 +768,109 @@ do
 	local titleLabel, titleStroke = makeLabel("Title", 1, 62, Enum.Font.GothamBlack, cfg.TitleText, 54, Color3.fromRGB(242, 246, 255), 2.2, 0.35)
 	local timerLabel, timerStroke = makeLabel("Timelapse", 2, 40, Enum.Font.Code, "00:00:00", 32, Color3.fromRGB(210, 255, 245), 1.6, 0.42)
 	local fpsLabel, fpsStroke = makeLabel("FPS", 3, 26, Enum.Font.Code, "FPS: 0", 18, Color3.fromRGB(205, 224, 232), 1.2, 0.48)
+	local doingLabel, doingStroke = makeLabel("StatusDoing", 4, 24, Enum.Font.GothamSemibold, "Doing: Initializing...", 15, Color3.fromRGB(165, 245, 210), 1.1, 0.5)
+	local nextLabel, nextStroke = makeLabel("StatusNext", 5, 22, Enum.Font.Gotham, "Next: Starting automation...", 14, Color3.fromRGB(255, 226, 150), 1.0, 0.52)
+
+	-- Compact top-center Event Status HUD (shown automatically when blurry Overlay UI is OFF)
+	local eventStatusCard = Instance.new("Frame")
+	eventStatusCard.Name = "EventStatusHUD"
+	eventStatusCard.AnchorPoint = Vector2.new(0.5, 0)
+	eventStatusCard.Position = UDim2.new(0.5, 0, 0, 14)
+	eventStatusCard.Size = UDim2.fromOffset(420, 74)
+	eventStatusCard.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
+	eventStatusCard.BackgroundTransparency = 0.16
+	eventStatusCard.BorderSizePixel = 0
+	eventStatusCard.Visible = not State.OverlayEnabled
+	eventStatusCard.ZIndex = 9
+	eventStatusCard.Parent = screenGui
+
+	local hudCorner = Instance.new("UICorner")
+	hudCorner.CornerRadius = UDim.new(0, 10)
+	hudCorner.Parent = eventStatusCard
+
+	local hudStroke = Instance.new("UIStroke")
+	hudStroke.Color = Color3.fromRGB(70, 96, 132)
+	hudStroke.Thickness = 1
+	hudStroke.Transparency = 0.35
+	hudStroke.Parent = eventStatusCard
+
+	local hudPad = Instance.new("UIPadding")
+	hudPad.PaddingLeft = UDim.new(0, 12)
+	hudPad.PaddingRight = UDim.new(0, 12)
+	hudPad.PaddingTop = UDim.new(0, 8)
+	hudPad.PaddingBottom = UDim.new(0, 8)
+	hudPad.Parent = eventStatusCard
+
+	local hudList = Instance.new("UIListLayout")
+	hudList.FillDirection = Enum.FillDirection.Vertical
+	hudList.SortOrder = Enum.SortOrder.LayoutOrder
+	hudList.Padding = UDim.new(0, 3)
+	hudList.Parent = eventStatusCard
+
+	local hudHeader = Instance.new("TextLabel")
+	hudHeader.LayoutOrder = 1
+	hudHeader.Size = UDim2.new(1, 0, 0, 16)
+	hudHeader.BackgroundTransparency = 1
+	hudHeader.Font = Enum.Font.GothamBold
+	hudHeader.Text = cfg.TitleText .. " — Event Status"
+	hudHeader.TextSize = 12
+	hudHeader.TextColor3 = Color3.fromRGB(185, 205, 235)
+	hudHeader.TextXAlignment = Enum.TextXAlignment.Left
+	hudHeader.Parent = eventStatusCard
+
+	local hudDoingLabel = Instance.new("TextLabel")
+	hudDoingLabel.LayoutOrder = 2
+	hudDoingLabel.Size = UDim2.new(1, 0, 0, 18)
+	hudDoingLabel.BackgroundTransparency = 1
+	hudDoingLabel.Font = Enum.Font.GothamSemibold
+	hudDoingLabel.Text = "Doing: Initializing..."
+	hudDoingLabel.TextSize = 13
+	hudDoingLabel.TextColor3 = Color3.fromRGB(155, 245, 205)
+	hudDoingLabel.TextXAlignment = Enum.TextXAlignment.Left
+	hudDoingLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	hudDoingLabel.Parent = eventStatusCard
+
+	local hudNextLabel = Instance.new("TextLabel")
+	hudNextLabel.LayoutOrder = 3
+	hudNextLabel.Size = UDim2.new(1, 0, 0, 17)
+	hudNextLabel.BackgroundTransparency = 1
+	hudNextLabel.Font = Enum.Font.Gotham
+	hudNextLabel.Text = "Next: Starting automation..."
+	hudNextLabel.TextSize = 12
+	hudNextLabel.TextColor3 = Color3.fromRGB(255, 224, 145)
+	hudNextLabel.TextXAlignment = Enum.TextXAlignment.Left
+	hudNextLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	hudNextLabel.Parent = eventStatusCard
+
+	State.Status = {
+		Doing = "Initializing...",
+		Next = "Starting automation...",
+	}
+
+	function UI.setStatus(doing, nextStep)
+		if State.Destroyed then
+			return
+		end
+		if doing ~= nil then
+			State.Status.Doing = tostring(doing)
+			local txt = "Doing: " .. State.Status.Doing
+			doingLabel.Text = txt
+			hudDoingLabel.Text = txt
+		end
+		if nextStep ~= nil then
+			State.Status.Next = tostring(nextStep)
+			local txt = "Next: " .. State.Status.Next
+			nextLabel.Text = txt
+			hudNextLabel.Text = txt
+		end
+	end
+
+	function UI.getStatus()
+		return {
+			Doing = State.Status.Doing,
+			Next = State.Status.Next,
+		}
+	end
 
 	local toggleBtn = Instance.new("TextButton")
 	toggleBtn.Name = "ToggleButton"
@@ -817,6 +923,7 @@ do
 
 		toggleBtn.Text = if State.OverlayEnabled then "Button: ON" else "Button: OFF"
 		toggleBtn.TextColor3 = if State.OverlayEnabled then Color3.fromRGB(245, 248, 255) else Color3.fromRGB(165, 172, 184)
+		eventStatusCard.Visible = not State.OverlayEnabled
 
 		if State.OverlayEnabled then
 			timerLabel.Text = Util.formatElapsed(os.clock() - State.Timers.StartClock)
@@ -829,18 +936,26 @@ do
 			playTween(titleLabel, { TextTransparency = 0 })
 			playTween(timerLabel, { TextTransparency = 0 })
 			playTween(fpsLabel, { TextTransparency = 0 })
+			playTween(doingLabel, { TextTransparency = 0 })
+			playTween(nextLabel, { TextTransparency = 0 })
 			playTween(titleStroke, { Transparency = 0.35 })
 			playTween(timerStroke, { Transparency = 0.42 })
 			playTween(fpsStroke, { Transparency = 0.48 })
+			playTween(doingStroke, { Transparency = 0.5 })
+			playTween(nextStroke, { Transparency = 0.52 })
 		else
 			local blurTween = playTween(blur, { Size = 0 })
 			playTween(backdrop, { BackgroundTransparency = 1 })
 			playTween(titleLabel, { TextTransparency = 1 })
 			playTween(timerLabel, { TextTransparency = 1 })
 			playTween(fpsLabel, { TextTransparency = 1 })
+			playTween(doingLabel, { TextTransparency = 1 })
+			playTween(nextLabel, { TextTransparency = 1 })
 			playTween(titleStroke, { Transparency = 1 })
 			playTween(timerStroke, { Transparency = 1 })
 			playTween(fpsStroke, { Transparency = 1 })
+			playTween(doingStroke, { Transparency = 1 })
+			playTween(nextStroke, { Transparency = 1 })
 
 			blurTween.Completed:Connect(function(playbackState)
 				if playbackState == Enum.PlaybackState.Completed and not State.OverlayEnabled and not State.Destroyed then
@@ -2017,6 +2132,129 @@ do
 		return ok, res
 	end
 
+	local lastBestZoneOrder = -1
+
+	local function getSaveUnlockedZones()
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				if okGet and type(data) == "table" and type(data.UnlockedZones) == "table" then
+					return data.UnlockedZones
+				end
+			end
+		end
+		return nil
+	end
+
+	local function isInActiveInstance()
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active and #active:GetChildren() > 0 then
+			return true
+		end
+		return false
+	end
+
+	local function resolveZoneFarmPos(zoneInst)
+		if not zoneInst then
+			return nil
+		end
+		local interact = zoneInst:FindFirstChild("INTERACT")
+		if interact then
+			local spawns = interact:FindFirstChild("BREAKABLE_SPAWNS")
+			local main = spawns and (spawns:FindFirstChild("Main") or spawns:FindFirstChildWhichIsA("BasePart"))
+			if main and main:IsA("BasePart") then
+				return main.Position
+			end
+			local bz = interact:FindFirstChild("BREAK_ZONES")
+			local bzPart = bz and bz:FindFirstChildWhichIsA("BasePart", true)
+			if bzPart then
+				return bzPart.Position
+			end
+		end
+		local persistent = zoneInst:FindFirstChild("PERSISTENT")
+		local tp = persistent and persistent:FindFirstChild("Teleport")
+		if tp and tp:IsA("BasePart") then
+			return tp.Position
+		end
+		return Util.getInstancePosition(zoneInst)
+	end
+
+	function Zone.getBestUnlockedZone()
+		Zone.initWatchers()
+		local saveUnlocked = getSaveUnlockedZones()
+		local bestInst, bestName, bestOrder, bestPos = nil, nil, -1, nil
+
+		local function consider(inst, name)
+			if not inst or inst.Parent == nil then
+				return
+			end
+			local cleanName = name or inst.Name
+			local stripped = string.match(cleanName, "|%s*(.+)$") or cleanName
+			local unlocked = Zone.isUnlocked(inst, cleanName)
+				or Zone.isUnlocked(inst, stripped)
+				or (saveUnlocked ~= nil and (saveUnlocked[cleanName] == true or saveUnlocked[stripped] == true))
+			if not unlocked then
+				return
+			end
+			local ord = readOrder(inst)
+			if ord == math.huge then
+				ord = tonumber(tostring(cleanName):match("(%d+)")) or 0
+			end
+			if ord > bestOrder then
+				local pos = resolveZoneFarmPos(inst)
+				if pos then
+					bestInst, bestName, bestOrder, bestPos = inst, stripped, ord, pos
+				end
+			end
+		end
+
+		for inst, name in Cache.Zones do
+			consider(inst, name)
+		end
+
+		local mapFolder = workspace:FindFirstChild("Map") or workspace:FindFirstChild("Map2") or workspace:FindFirstChild("Map3")
+		if mapFolder then
+			for _, child in mapFolder:GetChildren() do
+				consider(child, child.Name)
+			end
+		end
+
+		return bestInst, bestName, bestOrder, bestPos
+	end
+
+	function Zone.teleportToBestZone(force)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local _, bestName, bestOrder, farmPos = Zone.getBestUnlockedZone()
+		if not farmPos then
+			return false, "no unlocked zone found"
+		end
+
+		local rootPos = Util.getRootPosition()
+		local dist = if rootPos then (rootPos - farmPos).Magnitude else math.huge
+		local shouldTp = force == true or bestOrder > lastBestZoneOrder or dist > (cfg.BestZoneMaxDistance or 85)
+		if not shouldTp then
+			return false, "already in best zone"
+		end
+
+		lastBestZoneOrder = bestOrder
+		local cf = CFrame.new(farmPos + cfg.TeleportOffset)
+		State.FarmAnchor = cf
+		local ok = Util.safeTeleport(cf)
+		if ok then
+			UI.setStatus("Farming Best Zone: " .. tostring(bestName), "Break, Collect & Unlock Next Zone")
+			Util.log(cfg.Debug, "[AutoZone]", "teleported to best zone:", bestName, "(#" .. tostring(bestOrder) .. ")")
+		end
+		return ok, bestName
+	end
+
 	Zone.Worker = Util.createWorker("AutoZone", function(worker)
 		Zone.initWatchers()
 		local remote = Util.getRemote("Zones_RequestPurchase", 10)
@@ -2044,16 +2282,21 @@ do
 					Cache.PurchasedZones[entry.name] = true
 					print("[AutoZone] unlocked:", entry.name)
 					if cfg.TeleportOnUnlock and entry.inst then
-						local pos = Util.getInstancePosition(entry.inst)
+						local pos = resolveZoneFarmPos(entry.inst)
 						if pos then
 							local cf = CFrame.new(pos + cfg.TeleportOffset)
 							State.FarmAnchor = cf
 							Util.safeTeleport(cf)
+							UI.setStatus("Farming New Zone: " .. tostring(entry.name), "Break, Collect & Unlock Next Zone")
 						end
 					end
 				else
 					break
 				end
+			end
+
+			if cfg.AutoTeleportBestZone and not isInActiveInstance() then
+				Zone.teleportToBestZone(false)
 			end
 			task.wait(cfg.Interval)
 		end
@@ -4384,14 +4627,79 @@ do
 		end
 
 		if #cfg.StarterZones > 0 then
+			-- Fast check against Save.Get().UnlockedZones so we don't stall in Phase 1 while workspace streams
+			local saveUnlocked = nil
+			local lib = ReplicatedStorage:FindFirstChild("Library")
+			local client = lib and lib:FindFirstChild("Client")
+			local saveMod = client and client:FindFirstChild("Save")
+			if saveMod and saveMod:IsA("ModuleScript") then
+				local okReq, Save = pcall(require, saveMod)
+				if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+					local okGet, data = pcall(Save.Get)
+					if okGet and type(data) == "table" and type(data.UnlockedZones) == "table" then
+						saveUnlocked = data.UnlockedZones
+					end
+				end
+			end
+
 			Zone.initWatchers()
 			for _, zName in cfg.StarterZones do
-				if not Zone.isUnlocked(Zone.findByName(zName), zName) then
+				local unlockedInSave = saveUnlocked ~= nil and saveUnlocked[zName] == true
+				if not unlockedInSave and not Zone.isUnlocked(Zone.findByName(zName), zName) then
 					return true
 				end
 			end
 		end
 		return false
+	end
+
+	local function findChristmasPortalPart(inst)
+		if not inst then
+			return nil
+		end
+		if inst:IsA("BasePart") then
+			return inst
+		end
+		local teleports = inst:FindFirstChild("Teleports")
+		if teleports then
+			local enter = teleports:FindFirstChild("Enter") or teleports:FindFirstChild("Entrance")
+			if enter then
+				if enter:IsA("BasePart") then
+					return enter
+				end
+				local p = enter:FindFirstChildWhichIsA("BasePart", true)
+				if p then
+					return p
+				end
+			end
+		end
+		local portal = inst:FindFirstChild("Enter", true)
+			or inst:FindFirstChild("Entrance", true)
+			or inst:FindFirstChild("Portal", true)
+			or inst:FindFirstChild("Teleport", true)
+		if portal then
+			if portal:IsA("BasePart") then
+				return portal
+			end
+			return portal:FindFirstChildWhichIsA("BasePart", true)
+		end
+		return nil
+	end
+
+	local function instantTouchPortal(portal)
+		local root = Util.getRootPart()
+		if not root or not portal or not portal:IsA("BasePart") then
+			return false
+		end
+		pcall(function()
+			root.CFrame = portal.CFrame + Vector3.new(0, 2, 0)
+		end)
+		if hasFireTouch then
+			pcall(firetouchinterest, root, portal, false)
+			task.wait(0.03)
+			pcall(firetouchinterest, root, portal, true)
+		end
+		return true
 	end
 
 	function NewbieFlow.joinChristmasRng()
@@ -4406,10 +4714,20 @@ do
 			end
 		end
 
-		local target = instName:lower()
+		-- Fast path: direct PS99 portal path workspace.__THINGS.Instances.ChristmasRng.Teleports.Enter
 		local things = workspace:FindFirstChild("__THINGS")
+		local instances = things and things:FindFirstChild("Instances")
+		local directInst = instances and instances:FindFirstChild(instName)
+		if directInst then
+			local portal = findChristmasPortalPart(directInst)
+			if portal then
+				return instantTouchPortal(portal)
+			end
+		end
+
+		local target = instName:lower()
 		for _, root in {
-			things and things:FindFirstChild("Instances") or nil,
+			instances,
 			things and things:FindFirstChild("__INSTANCE_CONTAINER") or nil,
 			workspace:FindFirstChild("__INSTANCE_CONTAINER"),
 			workspace:FindFirstChild("Instances"),
@@ -4420,12 +4738,9 @@ do
 				for _, child in root:GetChildren() do
 					local lower = child.Name:lower()
 					if lower == target or string.find(lower, "christmas", 1, true) then
-						local portal = child:FindFirstChild("Enter", true)
-							or child:FindFirstChild("Entrance", true)
-							or child:FindFirstChild("Portal", true)
-							or child:FindFirstChild("Teleport", true)
-						if portal and portal:IsA("BasePart") then
-							return Util.touchPart(portal, Config.AutoBreak.FarmTeleportOffset)
+						local portal = findChristmasPortalPart(child)
+						if portal then
+							return instantTouchPortal(portal)
 						end
 						local pos = Util.getInstancePosition(child)
 						if pos then
@@ -4446,21 +4761,25 @@ do
 			return true
 		end
 
-		local retries = math.max(1, tonumber(cfg.JoinRetries) or 1)
+		local retries = math.max(1, tonumber(cfg.JoinRetries) or 3)
+		local maxWait = math.min(0.8, tonumber(cfg.JoinVerifyDelay) or 0.6)
 		for attempt = 1, retries do
 			if State.Destroyed then
 				return false
 			end
 			local attempted = NewbieFlow.joinChristmasRng()
 			if attempted then
-				task.wait(cfg.JoinVerifyDelay)
-				if NewbieFlow.isInChristmasRng() then
-					return true
+				local deadline = os.clock() + maxWait
+				while os.clock() < deadline and not State.Destroyed do
+					if NewbieFlow.isInChristmasRng() then
+						return true
+					end
+					task.wait(0.1)
 				end
 			else
 				Util.log(cfg.Debug, "[NewPlayerFlow]", "ChristmasRng portal/remote unavailable on attempt", attempt)
 				if attempt < retries then
-					task.wait(cfg.JoinVerifyDelay)
+					task.wait(0.2)
 				end
 			end
 		end
@@ -4500,7 +4819,10 @@ do
 		if cfg.ClaimFreeShop then
 			FreeShop.Worker.Start()
 		end
-		Break.teleportToFarm()
+		if not Zone.teleportToBestZone(true) then
+			Break.teleportToFarm()
+		end
+		UI.setStatus("Farming Base World (Best Unlocked Zone)", "Daily Quest, Rank & Rebirth")
 		print("[NewPlayerFlow] Base world farming active.")
 	end
 
@@ -4521,7 +4843,10 @@ do
 	NewbieFlow.Worker = Util.createWorker("NewPlayerFlow", function(worker)
 		print("[NewPlayerFlow] started | toggle:", cfg.ToggleKey.Name)
 		if cfg.AutoPickStarterPet then
-			NewbieFlow.pickStarterPet(cfg.StarterPet)
+			UI.setStatus("Selecting Starter Pet (" .. tostring(cfg.StarterPet) .. ")", "Fast-Join ChristmasRNG Event")
+			task.spawn(function()
+				NewbieFlow.pickStarterPet(cfg.StarterPet)
+			end)
 		end
 		Break.Worker.Start()
 		Collect.Worker.Start()
@@ -4533,6 +4858,7 @@ do
 
 		-- If already inside ChristmasRNG, skip Phase 1 and start rolling/upgrading immediately
 		if not NewbieFlow.isInChristmasRng() and NewbieFlow.isNewPlayer() then
+			UI.setStatus("Phase 1: Completing Newbie Quests", "Join ChristmasRNG Event")
 			print("[NewPlayerFlow] Phase 1: completing newbie quests...")
 			Zone.Worker.Start()
 
@@ -4543,6 +4869,7 @@ do
 				if hatches < cfg.StarterEggHatches and Egg.openOnce(cfg.StarterEgg, 1) then
 					hatches += 1
 					EquipBest.equipNow(false)
+					UI.setStatus(string.format("Phase 1: Hatching %s (%d/%d)", tostring(cfg.StarterEgg), hatches, cfg.StarterEggHatches), "Unlock Starter Zones & Join ChristmasRNG")
 				end
 				for _, zName in cfg.StarterZones do
 					if State.Destroyed or not worker.Running then
@@ -4550,6 +4877,7 @@ do
 					end
 					local zInst = Zone.findByName(zName)
 					if not Zone.isUnlocked(zInst, zName) and Currency.hasEnough(Currency.readCost(zInst, Config.AutoZone.CostAttrs), 0) then
+						UI.setStatus("Phase 1: Unlocking " .. tostring(zName), "Join ChristmasRNG Event")
 						Zone.buyOnce(zName)
 					end
 				end
@@ -4567,6 +4895,7 @@ do
 			return
 		end
 
+		UI.setStatus("Phase 2: Joining ChristmasRNG Event...", "Start ChristmasRNG Farm & Upgrades")
 		print("[NewPlayerFlow] Phase 2: attempting to join ChristmasRng...")
 		local joined = NewbieFlow.tryJoinChristmasRng()
 		if State.Destroyed or not worker.Running then
@@ -4598,11 +4927,14 @@ do
 				Rebirth.Worker.Start()
 			end
 			FreeShop.Worker.Start()
+			UI.setStatus("Grinding ChristmasRNG (Roll, Upgrades, Factory)", "Farm All 26 Pets & Event Pass")
 			print("[NewPlayerFlow] ChristmasRng grind active.")
 		elseif cfg.FallbackToBaseWorld then
+			UI.setStatus("ChristmasRNG Unavailable — Switching to Base World", "Farm Base World, Rank & Rebirth")
 			print("[NewPlayerFlow] Could not join ChristmasRng — skipping event and farming in base world.")
 			NewbieFlow.startBaseWorldFarm()
 		else
+			UI.setStatus("Idle (Could not join ChristmasRNG)", "Waiting for user action")
 			print("[NewPlayerFlow] Could not join ChristmasRng.")
 		end
 		worker.Running = false
@@ -4711,6 +5043,8 @@ local api = {
 	SetEnabled = UI.setEnabled,
 	Toggle = function() UI.setEnabled(not State.OverlayEnabled) end,
 	IsEnabled = function() return State.OverlayEnabled end,
+	GetStatus = UI.getStatus,
+	SetStatus = UI.setStatus,
 	BoostFPS = boostFps,
 	GetPlayerMoney = Currency.getMoney,
 	GetChristmasCurrency = ChristmasRng.getCurrency,
@@ -4745,6 +5079,8 @@ local api = {
 	ToggleAutoZone = Zone.Worker.Toggle,
 	IsAutoZoneRunning = Zone.Worker.IsRunning,
 	BuyZone = Zone.buyOnce,
+	GetBestUnlockedZone = Zone.getBestUnlockedZone,
+	TeleportToBestZone = Zone.teleportToBestZone,
 
 	AutoHoverboard = Hoverboard.Worker.Start,
 	StopAutoHoverboard = Hoverboard.Worker.Stop,

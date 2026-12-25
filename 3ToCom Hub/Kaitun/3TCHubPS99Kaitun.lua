@@ -57,6 +57,7 @@ local DEFAULTS = {
 	["AutoZone"] = {
 		["Enabled"] = true,
 		["TeleportOnUnlock"] = true,
+		["AutoTeleportBestZone"] = true,
 		["ZoneList"] = {},
 	},
 	["AutoEgg"] = {
@@ -214,6 +215,7 @@ if hc then
 
 	hc.AutoZone.AutoStart = cfg["AutoZone"]["Enabled"] and true or false
 	hc.AutoZone.TeleportOnUnlock = cfg["AutoZone"]["TeleportOnUnlock"] and true or false
+	hc.AutoZone.AutoTeleportBestZone = cfg["AutoZone"]["AutoTeleportBestZone"] and true or false
 	if type(cfg["AutoZone"]["ZoneList"]) == "table" then
 		hc.AutoZone.ZoneList = cfg["AutoZone"]["ZoneList"]
 	end
