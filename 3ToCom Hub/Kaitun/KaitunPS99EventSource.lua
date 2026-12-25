@@ -31,6 +31,7 @@ local Config = {
 	AntiAFK = true,
 	LockFps = true,
 	TargetFps = 30,
+	ShowStatusGui = true,
 	Debug = false,
 
 	StarterPet = {
@@ -395,6 +396,152 @@ if Config.LockFps and typeof(setfpscap) == "function" then
 end
 
 -- ============================================================================
+-- LIVE STATUS HUD (WHAT THE SCRIPT IS DOING & WHAT IT DOES NEXT)
+-- ============================================================================
+local Status = {}
+do
+	State.Status = {
+		Doing = "Initializing...",
+		Next = "Select Starter Pet",
+	}
+
+	local statusGui, doingLabel, nextLabel = nil, nil, nil
+
+	local function resolveGuiParent()
+		if typeof(gethui) == "function" then
+			local ok, hui = pcall(gethui)
+			if ok and typeof(hui) == "Instance" then
+				return hui
+			end
+		end
+		local okCore, coreGui = pcall(game.GetService, game, "CoreGui")
+		if okCore and coreGui then
+			local okTest = pcall(function()
+				local f = Instance.new("Folder")
+				f.Parent = coreGui
+				f:Destroy()
+			end)
+			if okTest then
+				return coreGui
+			end
+		end
+		return localPlayer:WaitForChild("PlayerGui")
+	end
+
+	if Config.ShowStatusGui then
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "KaitunPS99EventStatus"
+		gui.ResetOnSpawn = false
+		gui.IgnoreGuiInset = true
+		gui.DisplayOrder = 950
+		gui.Parent = resolveGuiParent()
+		statusGui = gui
+
+		local card = Instance.new("Frame")
+		card.Name = "StatusCard"
+		card.AnchorPoint = Vector2.new(0.5, 0)
+		card.Position = UDim2.new(0.5, 0, 0, 14)
+		card.Size = UDim2.fromOffset(420, 74)
+		card.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
+		card.BackgroundTransparency = 0.16
+		card.BorderSizePixel = 0
+		card.Parent = gui
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = card
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(70, 96, 132)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.35
+		stroke.Parent = card
+
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 12)
+		pad.PaddingRight = UDim.new(0, 12)
+		pad.PaddingTop = UDim.new(0, 8)
+		pad.PaddingBottom = UDim.new(0, 8)
+		pad.Parent = card
+
+		local list = Instance.new("UIListLayout")
+		list.FillDirection = Enum.FillDirection.Vertical
+		list.SortOrder = Enum.SortOrder.LayoutOrder
+		list.Padding = UDim.new(0, 3)
+		list.Parent = card
+
+		local header = Instance.new("TextLabel")
+		header.LayoutOrder = 1
+		header.Size = UDim2.new(1, 0, 0, 16)
+		header.BackgroundTransparency = 1
+		header.Font = Enum.Font.GothamBold
+		header.Text = "3TC Hub — Event Status"
+		header.TextSize = 12
+		header.TextColor3 = Color3.fromRGB(185, 205, 235)
+		header.TextXAlignment = Enum.TextXAlignment.Left
+		header.Parent = card
+
+		doingLabel = Instance.new("TextLabel")
+		doingLabel.LayoutOrder = 2
+		doingLabel.Size = UDim2.new(1, 0, 0, 18)
+		doingLabel.BackgroundTransparency = 1
+		doingLabel.Font = Enum.Font.GothamSemibold
+		doingLabel.Text = "Doing: " .. State.Status.Doing
+		doingLabel.TextSize = 13
+		doingLabel.TextColor3 = Color3.fromRGB(155, 245, 205)
+		doingLabel.TextXAlignment = Enum.TextXAlignment.Left
+		doingLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		doingLabel.Parent = card
+
+		nextLabel = Instance.new("TextLabel")
+		nextLabel.LayoutOrder = 3
+		nextLabel.Size = UDim2.new(1, 0, 0, 17)
+		nextLabel.BackgroundTransparency = 1
+		nextLabel.Font = Enum.Font.Gotham
+		nextLabel.Text = "Next: " .. State.Status.Next
+		nextLabel.TextSize = 12
+		nextLabel.TextColor3 = Color3.fromRGB(255, 224, 145)
+		nextLabel.TextXAlignment = Enum.TextXAlignment.Left
+		nextLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		nextLabel.Parent = card
+	end
+
+	function Status.set(doing, nextStep)
+		if State.Destroyed then
+			return
+		end
+		if doing ~= nil then
+			State.Status.Doing = tostring(doing)
+			if doingLabel then
+				doingLabel.Text = "Doing: " .. State.Status.Doing
+			end
+		end
+		if nextStep ~= nil then
+			State.Status.Next = tostring(nextStep)
+			if nextLabel then
+				nextLabel.Text = "Next: " .. State.Status.Next
+			end
+		end
+	end
+
+	function Status.get()
+		return {
+			Doing = State.Status.Doing,
+			Next = State.Status.Next,
+		}
+	end
+
+	function Status.destroy()
+		if statusGui and statusGui.Parent then
+			statusGui:Destroy()
+		end
+		statusGui = nil
+		doingLabel = nil
+		nextLabel = nil
+	end
+end
+
+-- ============================================================================
 -- SELECT STARTER PET & AUTO EQUIP BEST
 -- ============================================================================
 local StarterPet = {}
@@ -534,6 +681,56 @@ do
 		return false
 	end
 
+	local function findPortalPart(inst)
+		if not inst then
+			return nil
+		end
+		if inst:IsA("BasePart") then
+			return inst
+		end
+		local teleports = inst:FindFirstChild("Teleports")
+		if teleports then
+			local enter = teleports:FindFirstChild("Enter") or teleports:FindFirstChild("Entrance")
+			if enter then
+				if enter:IsA("BasePart") then
+					return enter
+				end
+				local p = enter:FindFirstChildWhichIsA("BasePart", true)
+				if p then
+					return p
+				end
+			end
+		end
+		local portal = inst:FindFirstChild("Enter", true)
+			or inst:FindFirstChild("Entrance", true)
+			or inst:FindFirstChild("Portal", true)
+			or inst:FindFirstChild("Teleport", true)
+		if portal then
+			if portal:IsA("BasePart") then
+				return portal
+			end
+			return portal:FindFirstChildWhichIsA("BasePart", true)
+		end
+		return inst:FindFirstChildWhichIsA("BasePart", true)
+	end
+
+	local function instantTouchPortal(portal)
+		local root = Util.getRootPart()
+		if not root or not portal or not portal:IsA("BasePart") then
+			return false
+		end
+		-- Teleport directly onto the portal + fire touch immediately so StreamingEnabled / distance checks never stall entry
+		pcall(function()
+			root.CFrame = portal.CFrame + Vector3.new(0, 2, 0)
+		end)
+		if hasFireTouch then
+			pcall(firetouchinterest, root, portal, false)
+			task.wait(0.03)
+			pcall(firetouchinterest, root, portal, true)
+		end
+		return true
+	end
+
 	function ChristmasRng.join()
 		if State.Destroyed then
 			return false
@@ -547,9 +744,21 @@ do
 				return true
 			end
 		end
+
+		-- Fast path: exact PS99 path workspace.__THINGS.Instances.ChristmasRng.Teleports.Enter
 		local things = workspace:FindFirstChild("__THINGS")
+		local instances = things and things:FindFirstChild("Instances")
+		local directInst = instances and instances:FindFirstChild(cfg.InstanceName)
+		if directInst then
+			local portal = findPortalPart(directInst)
+			if portal then
+				return instantTouchPortal(portal)
+			end
+		end
+
+		-- Fallback scan
 		local roots = {
-			things and things:FindFirstChild("Instances"),
+			instances,
 			things and things:FindFirstChild("__INSTANCE_CONTAINER"),
 			workspace:FindFirstChild("Instances"),
 		}
@@ -557,18 +766,46 @@ do
 			if root then
 				for _, child in root:GetChildren() do
 					if string.find(child.Name:lower(), "christmas", 1, true) then
-						local portal = child:FindFirstChild("Enter", true)
-							or child:FindFirstChild("Entrance", true)
-							or child:FindFirstChild("Portal", true)
-							or child:FindFirstChild("Teleport", true)
-						if portal and portal:IsA("BasePart") then
-							return Util.touchPart(portal)
+						local portal = findPortalPart(child)
+						if portal then
+							return instantTouchPortal(portal)
 						end
 					end
 				end
 			end
 		end
 		return false
+	end
+
+	function ChristmasRng.fastJoin()
+		if State.Destroyed then
+			return false
+		end
+		if ChristmasRng.isInInstance() then
+			return true
+		end
+		local retries = math.max(1, tonumber(cfg.JoinRetries) or 4)
+		local maxWait = math.min(0.8, tonumber(cfg.JoinVerifyDelay) or 0.6)
+		for _ = 1, retries do
+			if State.Destroyed then
+				return false
+			end
+			if ChristmasRng.join() then
+				local deadline = os.clock() + maxWait
+				while os.clock() < deadline and not State.Destroyed do
+					if ChristmasRng.isInInstance() then
+						return true
+					end
+					task.wait(0.1)
+				end
+			else
+				task.wait(0.2)
+			end
+			if ChristmasRng.isInInstance() then
+				return true
+			end
+		end
+		return ChristmasRng.isInInstance()
 	end
 
 	-- Visual suppression for roll animations
@@ -770,13 +1007,19 @@ do
 		end
 		print("[ChristmasUpgrade] loaded | toggle:", cfg.UpgradeToggleKey.Name)
 		while not State.Destroyed and worker.Running do
+			local targets = getUpgradeTargets()
 			local bought = 0
-			for _, entry in getUpgradeTargets() do
+			for i, entry in targets do
 				if State.Destroyed or not worker.Running or bought >= cfg.MaxBuyAllPerPass then
 					break
 				end
+				local nextEntry = targets[i + 1]
+				local nextText = if nextEntry then string.format("Upgrade #%d (slot %d)", nextEntry.priority, nextEntry.slot) else "Continue Rolling & Farming"
 				while not State.Destroyed and worker.Running and bought < cfg.MaxBuyAllPerPass do
 					local ok, res = ChristmasRng.upgradeOnce(entry.slot, entry.cost)
+					if ok and res ~= false and res ~= nil then
+						Status.set(string.format("Upgrading Priority #%d (slot %d)", entry.priority, entry.slot), nextText)
+					end
 					bought += 1
 					if cfg.UpgradeDelay > 0 then
 						task.wait(cfg.UpgradeDelay)
@@ -808,6 +1051,7 @@ do
 		Util.log("[ChristmasZone]", "zone", zoneIndex, "cost", price, "| ok:", ok, "| res:", res)
 		if ok and res == true then
 			Cache.PurchasedZones[key] = true
+			Status.set("Unlocked ChristmasRNG Zone " .. tostring(zoneIndex), "Continue Rolling & Upgrading")
 		end
 		return ok, res
 	end
@@ -864,6 +1108,7 @@ do
 		Util.log("[PeppermintFactory]", "station", stationIndex, "pet", uid, "| ok:", ok, "| res:", res)
 		if ok and res ~= false then
 			Cache.BoundStations[stationIndex] = uid
+			Status.set("Bound Pet to Peppermint Factory #" .. tostring(stationIndex), "Roll & Upgrade Priority #1..6")
 		end
 		return ok, res
 	end
@@ -926,6 +1171,7 @@ do
 		local announcedAll = false
 		while not State.Destroyed and worker.Running do
 			if not ChristmasRng.isEventActive() then
+				Status.set("ChristmasRNG Event Ended", "Stopped event workers")
 				print("[ChristmasFarm] Event ended — stopping ChristmasRNG workers.")
 				ChristmasRng.RollWorker.Stop()
 				ChristmasRng.UpgradeWorker.Stop()
@@ -941,6 +1187,10 @@ do
 
 			local prog = ChristmasRng.getPetProgress()
 			if prog.AllOwned then
+				Status.set(
+					string.format("Farming ChristmasRNG (%d/%d Pets Owned)", prog.Owned, prog.Total),
+					if cfg.KeepFarmingUntilEventEnd then "Keep farming until event ends" else "Complete!"
+				)
 				if not announcedAll then
 					announcedAll = true
 					print(string.format("[ChristmasFarm] Owned %d/%d pets — %s", prog.Owned, prog.Total, if cfg.KeepFarmingUntilEventEnd then "keeping farm active until event ends!" else "done!"))
@@ -949,6 +1199,12 @@ do
 					worker.Running = false
 					break
 				end
+			else
+				local nextPet = prog.Missing[1] or "Event Pets"
+				Status.set(
+					string.format("Rolling & Upgrading ChristmasRNG (%d/%d Pets)", prog.Owned, prog.Total),
+					"Target Pet: " .. tostring(nextPet)
+				)
 			end
 			task.wait(cfg.FarmCheckInterval)
 		end
@@ -1089,6 +1345,7 @@ local function destroyAll()
 		worker.Stop()
 	end
 	ChristmasRng.setVisualsDisabled(false)
+	Status.destroy()
 	for _, conn in State.Conns do
 		if conn.Connected then
 			conn:Disconnect()
@@ -1100,29 +1357,28 @@ local function destroyAll()
 	end
 end
 
--- Orchestrate: 1) Select Starter Pet -> 2) Join ChristmasRNG -> 3) Start Event Workers
+-- Orchestrate: 1) Select Starter Pet (non-blocking) -> 2) Fast-Join ChristmasRNG -> 3) Start Event Workers
 task.spawn(function()
 	if Config.StarterPet.Enabled then
-		StarterPet.pick(Config.StarterPet.PetName)
+		task.spawn(function()
+			StarterPet.pick(Config.StarterPet.PetName)
+		end)
 	end
 	if Config.StarterPet.AutoEquipBest then
 		StarterPet.EquipBestWorker.Start()
 	end
 	if Config.ChristmasRng.AutoJoin and not ChristmasRng.isInInstance() then
-		for _ = 1, Config.ChristmasRng.JoinRetries do
-			if State.Destroyed or ChristmasRng.isInInstance() then
-				break
-			end
-			ChristmasRng.join()
-			task.wait(Config.ChristmasRng.JoinVerifyDelay)
-		end
+		Status.set("Fast-Joining ChristmasRNG Event...", "Start ChristmasRNG Farm & Upgrades")
+		ChristmasRng.fastJoin()
 	end
 	if State.Destroyed then
 		return
 	end
 	if Config.ChristmasRng.AutoFarmAllPets then
+		Status.set("Farming ChristmasRNG Event (All 26 Pets)", "Priority Upgrade #1: Roll Speed")
 		ChristmasRng.FarmWorker.Start()
 	else
+		Status.set("Running ChristmasRNG Workers", "Roll, Upgrade & Claim Event Pass")
 		if Config.ChristmasRng.AutoRoll then ChristmasRng.RollWorker.Start() end
 		if Config.ChristmasRng.AutoUpgrade then ChristmasRng.UpgradeWorker.Start() end
 		if Config.ChristmasRng.AutoZone then ChristmasRng.ZoneWorker.Start() end
@@ -1135,6 +1391,8 @@ end)
 
 local api = {
 	Config = Config,
+	GetStatus = Status.get,
+	SetStatus = Status.set,
 	PickStarterPet = StarterPet.pick,
 	EquipBestNow = StarterPet.equipBestNow,
 	JoinChristmasRng = ChristmasRng.join,
