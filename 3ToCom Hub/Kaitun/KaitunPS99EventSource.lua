@@ -223,6 +223,15 @@ local Config = {
 			},
 		},
 	},
+
+	-- Auto Claim Free Forever Pack (STRICTLY free rewards only — NEVER spends Robux)
+	AutoFreePack = {
+		Enabled = true,
+		Interval = 15.0,
+		PackNames = { "Default" },
+		SeenRemoteName = "Exclusive Shop: Seen", -- verified
+		ClaimRemoteName = "ForeverPacks: Claim Free", -- verified
+	},
 }
 
 -- ============================================================================
@@ -2309,6 +2318,55 @@ do
 end
 
 -- ============================================================================
+-- AUTO CLAIM FREE FOREVER PACK (STRICTLY FREE ONLY — NEVER SPENDS ROBUX)
+-- ============================================================================
+local FreePack = {}
+do
+	local cfg = Config.AutoFreePack
+
+	function FreePack.claimOnce(packName)
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local pack = packName or cfg.PackNames[1] or "Default"
+		local seenRemote = Util.getRemote(cfg.SeenRemoteName, 0)
+		if seenRemote then
+			Util.callRemote(seenRemote)
+		end
+		local claimRemote = Util.getRemote(cfg.ClaimRemoteName, 10)
+		if not claimRemote then
+			return false, "ForeverPacks: Claim Free missing"
+		end
+		local ok, res = Util.callRemote(claimRemote, pack)
+		Util.log("[AutoFreePack]", "claim free", pack, "| ok:", ok, "| res:", res)
+		if ok and res ~= false and res ~= nil then
+			Status.set("Claimed Free Forever Pack (" .. tostring(pack) .. ")", "Continue ChristmasRNG Farm")
+			return true, res
+		end
+		return false, res
+	end
+
+	FreePack.Worker = Util.createWorker("AutoFreePack", function(worker)
+		if not Util.getRemote(cfg.ClaimRemoteName, 10) then
+			warn("[AutoFreePack] ForeverPacks: Claim Free missing — disabled.")
+			worker.Running = false
+			return
+		end
+		print("[AutoFreePack] loaded | free-only (no Robux)")
+		while not State.Destroyed and worker.Running do
+			for _, pack in cfg.PackNames do
+				if State.Destroyed or not worker.Running then
+					break
+				end
+				FreePack.claimOnce(pack)
+				task.wait(0.3)
+			end
+			task.wait(cfg.Interval)
+		end
+	end)
+end
+
+-- ============================================================================
 -- HOTKEYS, STARTUP & CLEANUP
 -- ============================================================================
 local keyBindings = {
@@ -2391,6 +2449,9 @@ task.spawn(function()
 	if Config.EventPass.Enabled then
 		EventPass.Worker.Start()
 	end
+	if Config.AutoFreePack.Enabled then
+		FreePack.Worker.Start()
+	end
 end)
 
 local api = {
@@ -2420,6 +2481,7 @@ local api = {
 	BuyZoneOnce = ChristmasRng.buyZoneOnce,
 	BindFactoryPet = ChristmasRng.bindFactoryPet,
 	BuyPassItem = EventPass.buyItem,
+	ClaimFreePack = FreePack.claimOnce,
 	Destroy = destroyAll,
 }
 
