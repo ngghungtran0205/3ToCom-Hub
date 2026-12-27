@@ -12,6 +12,8 @@
 repeat task.wait() until game:IsLoaded()
 
 local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local UserInputService = game:GetService("UserInputService")
@@ -33,6 +35,14 @@ local Config = {
 	TargetFps = 30,
 	ShowStatusGui = true,
 	Debug = false,
+
+	Overlay = {
+		DefaultEnabled = true, -- starts with blurry overlay ON; click Button: OFF to reveal Event Status HUD
+		TitleText = "3TC Hub",
+		BlurSize = 24,
+		OverlayTransparency = 0.42,
+		TweenDuration = 0.22,
+	},
 
 	StarterPet = {
 		Enabled = true,
@@ -396,16 +406,21 @@ if Config.LockFps and typeof(setfpscap) == "function" then
 end
 
 -- ============================================================================
--- LIVE STATUS HUD (WHAT THE SCRIPT IS DOING & WHAT IT DOES NEXT)
+-- 3TC HUB BLURRY OVERLAY UI + ON/OFF BUTTON + EVENT STATUS HUD
 -- ============================================================================
 local Status = {}
 do
+	local oCfg = Config.Overlay
+	State.OverlayEnabled = oCfg.DefaultEnabled and true or false
 	State.Status = {
 		Doing = "Initializing...",
 		Next = "Select Starter Pet",
 	}
 
-	local statusGui, doingLabel, nextLabel = nil, nil, nil
+	local statusGui, blurEffect = nil, nil
+	local overlayDoingLabel, overlayNextLabel = nil, nil
+	local hudDoingLabel, hudNextLabel = nil, nil
+	local activeTweens = {}
 
 	local function resolveGuiParent()
 		if typeof(gethui) == "function" then
@@ -428,15 +443,122 @@ do
 		return localPlayer:WaitForChild("PlayerGui")
 	end
 
+	local function formatElapsed(seconds)
+		if seconds ~= seconds or seconds < 0 or seconds == math.huge then
+			return "00:00:00"
+		end
+		local total = math.floor(seconds)
+		return string.format("%02d:%02d:%02d", math.floor(total / 3600), math.floor((total % 3600) / 60), total % 60)
+	end
+
+	local function cancelTweens()
+		for _, tw in activeTweens do
+			tw:Cancel()
+		end
+		table.clear(activeTweens)
+	end
+
+	local function addStroke(parent, color, thickness, transparency)
+		local s = Instance.new("UIStroke")
+		s.Color = color
+		s.Thickness = thickness
+		s.Transparency = transparency
+		s.Parent = parent
+		return s
+	end
+
+	local setEnabledImpl = nil
+
 	if Config.ShowStatusGui then
+		local existingBlur = Lighting:FindFirstChild("3TCHubEventBlur")
+		if existingBlur then
+			existingBlur:Destroy()
+		end
+
+		local blur = Instance.new("BlurEffect")
+		blur.Name = "3TCHubEventBlur"
+		blur.Size = if State.OverlayEnabled then oCfg.BlurSize else 0
+		blur.Enabled = State.OverlayEnabled
+		blur.Parent = Lighting
+		blurEffect = blur
+
 		local gui = Instance.new("ScreenGui")
 		gui.Name = "KaitunPS99EventStatus"
 		gui.ResetOnSpawn = false
 		gui.IgnoreGuiInset = true
+		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 		gui.DisplayOrder = 950
 		gui.Parent = resolveGuiParent()
 		statusGui = gui
 
+		-- Dark blurry backdrop
+		local backdrop = Instance.new("Frame")
+		backdrop.Name = "Backdrop"
+		backdrop.Size = UDim2.fromScale(1, 1)
+		backdrop.BackgroundColor3 = Color3.fromRGB(8, 13, 22)
+		backdrop.BackgroundTransparency = if State.OverlayEnabled then oCfg.OverlayTransparency else 1
+		backdrop.BorderSizePixel = 0
+		backdrop.Visible = State.OverlayEnabled
+		backdrop.Parent = gui
+
+		local vignette = Instance.new("UIGradient")
+		vignette.Rotation = 90
+		vignette.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(6, 10, 18)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(12, 20, 32)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 8, 14)),
+		})
+		vignette.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.15),
+			NumberSequenceKeypoint.new(0.5, 0.35),
+			NumberSequenceKeypoint.new(1, 0.1),
+		})
+		vignette.Parent = backdrop
+
+		-- Center overlay stack (3TC Hub + Timelapse + FPS + Doing + Next)
+		local centerStack = Instance.new("Frame")
+		centerStack.Name = "CenterStack"
+		centerStack.AnchorPoint = Vector2.new(0.5, 0.5)
+		centerStack.Position = UDim2.fromScale(0.5, 0.5)
+		centerStack.Size = UDim2.fromOffset(560, 250)
+		centerStack.BackgroundTransparency = 1
+		centerStack.Visible = State.OverlayEnabled
+		centerStack.Parent = gui
+
+		local stackLayout = Instance.new("UIListLayout")
+		stackLayout.FillDirection = Enum.FillDirection.Vertical
+		stackLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		stackLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		stackLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		stackLayout.Padding = UDim.new(0, 8)
+		stackLayout.Parent = centerStack
+
+		local function makeOverlayLabel(name, order, height, font, text, size, color, strokeThick, strokeTrans)
+			local lbl = Instance.new("TextLabel")
+			lbl.Name = name
+			lbl.LayoutOrder = order
+			lbl.Size = UDim2.new(1, 0, 0, height)
+			lbl.BackgroundTransparency = 1
+			lbl.Font = font
+			lbl.Text = text
+			lbl.TextSize = size
+			lbl.TextColor3 = color
+			lbl.TextTransparency = if State.OverlayEnabled then 0 else 1
+			lbl.TextTruncate = Enum.TextTruncate.AtEnd
+			lbl.Parent = centerStack
+			local st = addStroke(lbl, Color3.fromRGB(10, 14, 22), strokeThick, if State.OverlayEnabled then strokeTrans else 1)
+			return lbl, st
+		end
+
+		local titleLabel, titleStroke = makeOverlayLabel("Title", 1, 62, Enum.Font.GothamBlack, oCfg.TitleText, 54, Color3.fromRGB(242, 246, 255), 2.2, 0.35)
+		local timerLabel, timerStroke = makeOverlayLabel("Timelapse", 2, 40, Enum.Font.Code, "00:00:00", 32, Color3.fromRGB(210, 255, 245), 1.6, 0.42)
+		local fpsLabel, fpsStroke = makeOverlayLabel("FPS", 3, 26, Enum.Font.Code, "FPS: 0", 18, Color3.fromRGB(205, 224, 232), 1.2, 0.48)
+		local doingLbl, doingStroke = makeOverlayLabel("StatusDoing", 4, 24, Enum.Font.GothamSemibold, "Doing: " .. State.Status.Doing, 15, Color3.fromRGB(165, 245, 210), 1.1, 0.5)
+		local nextLbl, nextStroke = makeOverlayLabel("StatusNext", 5, 22, Enum.Font.Gotham, "Next: " .. State.Status.Next, 14, Color3.fromRGB(255, 226, 150), 1.0, 0.52)
+		overlayDoingLabel = doingLbl
+		overlayNextLabel = nextLbl
+
+		-- Compact top-center Event Status HUD (shown automatically when Overlay UI is OFF)
 		local card = Instance.new("Frame")
 		card.Name = "StatusCard"
 		card.AnchorPoint = Vector2.new(0.5, 0)
@@ -445,6 +567,8 @@ do
 		card.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
 		card.BackgroundTransparency = 0.16
 		card.BorderSizePixel = 0
+		card.Visible = not State.OverlayEnabled
+		card.ZIndex = 9
 		card.Parent = gui
 
 		local corner = Instance.new("UICorner")
@@ -475,35 +599,172 @@ do
 		header.Size = UDim2.new(1, 0, 0, 16)
 		header.BackgroundTransparency = 1
 		header.Font = Enum.Font.GothamBold
-		header.Text = "3TC Hub — Event Status"
+		header.Text = oCfg.TitleText .. " — Event Status"
 		header.TextSize = 12
 		header.TextColor3 = Color3.fromRGB(185, 205, 235)
 		header.TextXAlignment = Enum.TextXAlignment.Left
 		header.Parent = card
 
-		doingLabel = Instance.new("TextLabel")
-		doingLabel.LayoutOrder = 2
-		doingLabel.Size = UDim2.new(1, 0, 0, 18)
-		doingLabel.BackgroundTransparency = 1
-		doingLabel.Font = Enum.Font.GothamSemibold
-		doingLabel.Text = "Doing: " .. State.Status.Doing
-		doingLabel.TextSize = 13
-		doingLabel.TextColor3 = Color3.fromRGB(155, 245, 205)
-		doingLabel.TextXAlignment = Enum.TextXAlignment.Left
-		doingLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		doingLabel.Parent = card
+		hudDoingLabel = Instance.new("TextLabel")
+		hudDoingLabel.LayoutOrder = 2
+		hudDoingLabel.Size = UDim2.new(1, 0, 0, 18)
+		hudDoingLabel.BackgroundTransparency = 1
+		hudDoingLabel.Font = Enum.Font.GothamSemibold
+		hudDoingLabel.Text = "Doing: " .. State.Status.Doing
+		hudDoingLabel.TextSize = 13
+		hudDoingLabel.TextColor3 = Color3.fromRGB(155, 245, 205)
+		hudDoingLabel.TextXAlignment = Enum.TextXAlignment.Left
+		hudDoingLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		hudDoingLabel.Parent = card
 
-		nextLabel = Instance.new("TextLabel")
-		nextLabel.LayoutOrder = 3
-		nextLabel.Size = UDim2.new(1, 0, 0, 17)
-		nextLabel.BackgroundTransparency = 1
-		nextLabel.Font = Enum.Font.Gotham
-		nextLabel.Text = "Next: " .. State.Status.Next
-		nextLabel.TextSize = 12
-		nextLabel.TextColor3 = Color3.fromRGB(255, 224, 145)
-		nextLabel.TextXAlignment = Enum.TextXAlignment.Left
-		nextLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		nextLabel.Parent = card
+		hudNextLabel = Instance.new("TextLabel")
+		hudNextLabel.LayoutOrder = 3
+		hudNextLabel.Size = UDim2.new(1, 0, 0, 17)
+		hudNextLabel.BackgroundTransparency = 1
+		hudNextLabel.Font = Enum.Font.Gotham
+		hudNextLabel.Text = "Next: " .. State.Status.Next
+		hudNextLabel.TextSize = 12
+		hudNextLabel.TextColor3 = Color3.fromRGB(255, 224, 145)
+		hudNextLabel.TextXAlignment = Enum.TextXAlignment.Left
+		hudNextLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		hudNextLabel.Parent = card
+
+		-- Top-right ON / OFF Toggle Button
+		local toggleBtn = Instance.new("TextButton")
+		toggleBtn.Name = "ToggleButton"
+		toggleBtn.AnchorPoint = Vector2.new(1, 0)
+		toggleBtn.Position = UDim2.new(1, -20, 0, 20)
+		toggleBtn.Size = UDim2.fromOffset(128, 40)
+		toggleBtn.AutoButtonColor = false
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
+		toggleBtn.BackgroundTransparency = 0.08
+		toggleBtn.Font = Enum.Font.GothamBold
+		toggleBtn.Text = if State.OverlayEnabled then "Button: ON" else "Button: OFF"
+		toggleBtn.TextSize = 15
+		toggleBtn.TextColor3 = if State.OverlayEnabled then Color3.fromRGB(245, 248, 255) else Color3.fromRGB(165, 172, 184)
+		toggleBtn.ZIndex = 10
+		toggleBtn.Parent = gui
+
+		local btnCorner = Instance.new("UICorner")
+		btnCorner.CornerRadius = UDim.new(0, 8)
+		btnCorner.Parent = toggleBtn
+
+		local btnStroke = Instance.new("UIStroke")
+		btnStroke.Color = Color3.fromRGB(72, 78, 92)
+		btnStroke.Thickness = 1
+		btnStroke.Transparency = 0.35
+		btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		btnStroke.Parent = toggleBtn
+
+		local tweenInfo = TweenInfo.new(oCfg.TweenDuration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		local function playTween(target, props)
+			local tw = TweenService:Create(target, tweenInfo, props)
+			table.insert(activeTweens, tw)
+			tw:Play()
+			return tw
+		end
+
+		local startClock = os.clock()
+
+		setEnabledImpl = function(enabled)
+			if State.Destroyed then
+				return
+			end
+			State.OverlayEnabled = enabled and true or false
+			cancelTweens()
+
+			toggleBtn.Text = if State.OverlayEnabled then "Button: ON" else "Button: OFF"
+			toggleBtn.TextColor3 = if State.OverlayEnabled then Color3.fromRGB(245, 248, 255) else Color3.fromRGB(165, 172, 184)
+			card.Visible = not State.OverlayEnabled
+
+			if State.OverlayEnabled then
+				timerLabel.Text = formatElapsed(os.clock() - startClock)
+				blur.Enabled = true
+				backdrop.Visible = true
+				centerStack.Visible = true
+
+				playTween(blur, { Size = oCfg.BlurSize })
+				playTween(backdrop, { BackgroundTransparency = oCfg.OverlayTransparency })
+				playTween(titleLabel, { TextTransparency = 0 })
+				playTween(timerLabel, { TextTransparency = 0 })
+				playTween(fpsLabel, { TextTransparency = 0 })
+				playTween(doingLbl, { TextTransparency = 0 })
+				playTween(nextLbl, { TextTransparency = 0 })
+				playTween(titleStroke, { Transparency = 0.35 })
+				playTween(timerStroke, { Transparency = 0.42 })
+				playTween(fpsStroke, { Transparency = 0.48 })
+				playTween(doingStroke, { Transparency = 0.5 })
+				playTween(nextStroke, { Transparency = 0.52 })
+			else
+				local blurTween = playTween(blur, { Size = 0 })
+				playTween(backdrop, { BackgroundTransparency = 1 })
+				playTween(titleLabel, { TextTransparency = 1 })
+				playTween(timerLabel, { TextTransparency = 1 })
+				playTween(fpsLabel, { TextTransparency = 1 })
+				playTween(doingLbl, { TextTransparency = 1 })
+				playTween(nextLbl, { TextTransparency = 1 })
+				playTween(titleStroke, { Transparency = 1 })
+				playTween(timerStroke, { Transparency = 1 })
+				playTween(fpsStroke, { Transparency = 1 })
+				playTween(doingStroke, { Transparency = 1 })
+				playTween(nextStroke, { Transparency = 1 })
+
+				blurTween.Completed:Connect(function(pb)
+					if pb == Enum.PlaybackState.Completed and not State.OverlayEnabled and not State.Destroyed then
+						blur.Enabled = false
+						backdrop.Visible = false
+						centerStack.Visible = false
+					end
+				end)
+			end
+		end
+
+		Util.trackConn(toggleBtn.MouseButton1Click:Connect(function()
+			setEnabledImpl(not State.OverlayEnabled)
+		end))
+		Util.trackConn(toggleBtn.MouseEnter:Connect(function()
+			toggleBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 46)
+		end))
+		Util.trackConn(toggleBtn.MouseLeave:Connect(function()
+			toggleBtn.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
+		end))
+
+		-- Live Timelapse & FPS updater
+		local frameCount, sampleStart, lastTimer = 0, startClock, ""
+		Util.trackConn(RunService.RenderStepped:Connect(function()
+			if State.Destroyed then
+				return
+			end
+			local now = os.clock()
+			frameCount += 1
+			if State.OverlayEnabled then
+				local txt = formatElapsed(now - startClock)
+				if txt ~= lastTimer then
+					lastTimer = txt
+					timerLabel.Text = txt
+				end
+			end
+			local elapsed = now - sampleStart
+			if elapsed >= 0.5 then
+				fpsLabel.Text = "FPS: " .. tostring(math.floor((frameCount / elapsed) + 0.5))
+				frameCount = 0
+				sampleStart = now
+			end
+		end))
+	end
+
+	function Status.setEnabled(enabled)
+		if setEnabledImpl then
+			setEnabledImpl(enabled)
+		end
+	end
+
+	function Status.toggle()
+		Status.setEnabled(not State.OverlayEnabled)
+	end
+
+	function Status.isEnabled()
+		return State.OverlayEnabled
 	end
 
 	function Status.set(doing, nextStep)
@@ -512,14 +773,22 @@ do
 		end
 		if doing ~= nil then
 			State.Status.Doing = tostring(doing)
-			if doingLabel then
-				doingLabel.Text = "Doing: " .. State.Status.Doing
+			local txt = "Doing: " .. State.Status.Doing
+			if overlayDoingLabel then
+				overlayDoingLabel.Text = txt
+			end
+			if hudDoingLabel then
+				hudDoingLabel.Text = txt
 			end
 		end
 		if nextStep ~= nil then
 			State.Status.Next = tostring(nextStep)
-			if nextLabel then
-				nextLabel.Text = "Next: " .. State.Status.Next
+			local txt = "Next: " .. State.Status.Next
+			if overlayNextLabel then
+				overlayNextLabel.Text = txt
+			end
+			if hudNextLabel then
+				hudNextLabel.Text = txt
 			end
 		end
 	end
@@ -532,12 +801,19 @@ do
 	end
 
 	function Status.destroy()
+		cancelTweens()
+		if blurEffect and blurEffect.Parent then
+			blurEffect:Destroy()
+		end
 		if statusGui and statusGui.Parent then
 			statusGui:Destroy()
 		end
+		blurEffect = nil
 		statusGui = nil
-		doingLabel = nil
-		nextLabel = nil
+		overlayDoingLabel = nil
+		overlayNextLabel = nil
+		hudDoingLabel = nil
+		hudNextLabel = nil
 	end
 end
 
@@ -1391,6 +1667,9 @@ end)
 
 local api = {
 	Config = Config,
+	SetOverlayEnabled = Status.setEnabled,
+	ToggleOverlay = Status.toggle,
+	IsOverlayEnabled = Status.isEnabled,
 	GetStatus = Status.get,
 	SetStatus = Status.set,
 	PickStarterPet = StarterPet.pick,
