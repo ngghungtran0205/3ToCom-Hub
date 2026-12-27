@@ -229,6 +229,9 @@ local Config = {
 			"Holly Hedgehog",
 			"Nice Cat",
 			"Krampus Hound",
+			"Elf Cat",
+			"Jolly Moose",
+			"Greedy Goblin",
 			"Huge Blizzard Lion",
 			"Huge Solstice Phoenix",
 			"Huge Harmony Owl",
@@ -236,10 +239,25 @@ local Config = {
 			"Huge Wishful Pegasus",
 			"Huge Enchanted Stag",
 			"Huge Plenty Fox",
+			"Huge Frostfire Bison",
+			"Huge Smoresman",
+			"Huge Foxfire Fennec",
 			"Titanic Arcane Aurora Cat",
 			"Titanic Arcane Miracle Cat",
+			"Titanic Snowman Yeti",
 			"Gargantuan Wonderland Mammoth",
+			"Gargantuan Santa Dominus",
 		},
+		-- Auto Sell Pets Below Best Pet (NEVER sells Huge / Titanic / Gargantuan / Locked / Best):
+		AutoSellPets = true,
+		SellToggleKey = Enum.KeyCode.F9,
+		SellInterval = 10.0,
+		MerchantName = "ChristmasRngPetMerchant", -- verified
+		ApproachRemoteName = "Machines: Mark Approached", -- verified
+		-- Unverified sell remote/action: leave nil until confirmed via RemoteSpy
+		SellRemoteName = nil,
+		SellActionName = nil,
+		ProtectedPetKeywords = { "huge", "titanic", "gargantuan" },
 		AutoRoll = true,
 		RollToggleKey = Enum.KeyCode.Semicolon,
 		RollRemoteName = "QW_Tick", -- verified
@@ -1018,6 +1036,7 @@ local function optimizeInstance(inst)
 		if inst:IsA("MeshPart") then
 			pcall(function()
 				inst.TextureID = ""
+				inst.RenderFidelity = Enum.RenderFidelity.Performance
 			end)
 		end
 	elseif inst:IsA("Decal") or inst:IsA("Texture") then
@@ -1027,9 +1046,10 @@ local function optimizeInstance(inst)
 	elseif inst:IsA("ParticleEmitter") or inst:IsA("Trail") then
 		pcall(function()
 			inst.Lifetime = NumberRange.new(0)
+			inst.Rate = 0
 			inst.Enabled = false
 		end)
-	elseif inst:IsA("Fire") or inst:IsA("SpotLight") or inst:IsA("PointLight") or inst:IsA("SurfaceLight") or inst:IsA("Smoke") or inst:IsA("Sparkles") or inst:IsA("Beam") then
+	elseif inst:IsA("Fire") or inst:IsA("SpotLight") or inst:IsA("PointLight") or inst:IsA("SurfaceLight") or inst:IsA("Smoke") or inst:IsA("Sparkles") or inst:IsA("Beam") or inst:IsA("Highlight") then
 		pcall(function()
 			inst.Enabled = false
 		end)
@@ -1037,10 +1057,19 @@ local function optimizeInstance(inst)
 		pcall(function()
 			inst.BlastPressure = 1
 			inst.BlastRadius = 1
+			inst.Visible = false
 		end)
 	elseif inst:IsA("SpecialMesh") then
 		pcall(function()
 			inst.TextureId = ""
+		end)
+	elseif inst:IsA("SurfaceAppearance") or inst:IsA("Clouds") then
+		pcall(function()
+			inst:Destroy()
+		end)
+	elseif inst:IsA("ShirtGraphic") or inst:IsA("Shirt") or inst:IsA("Pants") then
+		pcall(function()
+			inst:Destroy()
 		end)
 	end
 end
@@ -1055,6 +1084,14 @@ local function boostFps()
 		Lighting.GlobalShadows = false
 		Lighting.FogEnd = 9e9
 		Lighting.Brightness = 1
+		Lighting.EnvironmentDiffuseScale = 0
+		Lighting.EnvironmentSpecularScale = 0
+		Lighting.ShadowSoftness = 0
+	end)
+	pcall(function()
+		if typeof(sethiddenproperty) == "function" then
+			sethiddenproperty(Lighting, "Technology", Enum.Technology.Compatibility)
+		end
 	end)
 
 	for _, effect in Lighting:GetChildren() do
@@ -1066,6 +1103,8 @@ local function boostFps()
 			elseif effect:IsA("Atmosphere") then
 				pcall(function()
 					effect.Density = 0
+					effect.Haze = 0
+					effect.Glare = 0
 				end)
 			end
 		end
@@ -1088,11 +1127,22 @@ local function boostFps()
 
 	pcall(function()
 		settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
 	end)
 
-	for _, inst in workspace:GetDescendants() do
-		optimizeInstance(inst)
-	end
+	-- Throttled scan so FPS boost doesn't freeze the client on startup
+	task.spawn(function()
+		local descendants = workspace:GetDescendants()
+		for i, inst in descendants do
+			if State.Destroyed then
+				return
+			end
+			optimizeInstance(inst)
+			if i % 250 == 0 then
+				task.wait()
+			end
+		end
+	end)
 
 	Util.trackConn(workspace.DescendantAdded:Connect(function(inst)
 		if not State.Destroyed then
@@ -3448,6 +3498,189 @@ do
 			AllOwned = (#targetList > 0 and ownedCount >= #targetList),
 		}
 	end
+
+	-- Auto Sell Pets Below Best Pet (NEVER sells Huge / Titanic / Gargantuan / Locked / Best)
+	local function isProtectedPet(petId)
+		if type(petId) ~= "string" then
+			return true
+		end
+		local lower = petId:lower()
+		for _, kw in cfg.ProtectedPetKeywords do
+			if string.find(lower, kw:lower(), 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isBoundInFactory(uid)
+		for _, boundUid in Cache.BoundFactoryStations do
+			if boundUid == uid then
+				return true
+			end
+		end
+		return false
+	end
+
+	function ChristmasRng.getSellablePets()
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local saveMod = client and client:FindFirstChild("Save")
+		local petInv = nil
+		if saveMod and saveMod:IsA("ModuleScript") then
+			local okReq, Save = pcall(require, saveMod)
+			if okReq and type(Save) == "table" and type(Save.Get) == "function" then
+				local okGet, data = pcall(Save.Get)
+				local inv = okGet and type(data) == "table" and data.Inventory
+				petInv = type(inv) == "table" and inv.Pet
+			end
+		end
+		if type(petInv) ~= "table" then
+			return {}, nil
+		end
+
+		local tiers = {}
+		for idx, petName in cfg.TargetPets do
+			if not isProtectedPet(petName) then
+				tiers[petName] = idx
+			end
+		end
+
+		local candidates = {}
+		local bestScore, bestPetName = -1, nil
+		for uid, entry in petInv do
+			if type(entry) == "table" and type(entry.id) == "string" then
+				local petId = entry.id
+				local baseTier = tiers[petId]
+				if baseTier and not isProtectedPet(petId) then
+					local locked = entry._lk == true or entry.lk == true
+					local pt = tonumber(entry.pt) or 0
+					local sh = if entry.sh then 1 else 0
+					local score = (baseTier * 10) + (pt * 2) + sh
+					if score > bestScore then
+						bestScore = score
+						bestPetName = petId
+					end
+					if not locked and not isBoundInFactory(tostring(uid)) then
+						table.insert(candidates, {
+							uid = tostring(uid),
+							id = petId,
+							amount = tonumber(entry._am) or 1,
+							score = score,
+						})
+					end
+				end
+			end
+		end
+
+		local sellList = {}
+		for _, pet in candidates do
+			if pet.score < bestScore then
+				table.insert(sellList, pet)
+			end
+		end
+		return sellList, bestPetName
+	end
+
+	local function clickMerchantSellButton()
+		local lp = Players.LocalPlayer
+		local playerGui = lp and lp:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return false
+		end
+		for _, desc in playerGui:GetDescendants() do
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				local cur = desc.Parent
+				local inMerchantGui = false
+				while cur and cur ~= game do
+					local cLower = cur.Name:lower()
+					if string.find(cLower, "merchant", 1, true) or string.find(cLower, "sell", 1, true) then
+						inMerchantGui = true
+						break
+					end
+					if cur:IsA("ScreenGui") then
+						break
+					end
+					cur = cur.Parent
+				end
+				if inMerchantGui then
+					local combined = desc.Name:lower()
+					if desc:IsA("TextButton") then
+						combined ..= " " .. desc.Text:lower()
+					end
+					for _, child in desc:GetChildren() do
+						if child:IsA("TextLabel") then
+							combined ..= " " .. child.Text:lower()
+						end
+					end
+					local isRobuxBtn = string.find(combined, "robux", 1, true) ~= nil or string.find(combined, "r$", 1, true) ~= nil
+					if not isRobuxBtn and string.find(combined, "sell", 1, true) then
+						if Util.clickGuiButton(desc) then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	function ChristmasRng.sellBelowBestPets()
+		if State.Destroyed then
+			return false, "destroyed"
+		end
+		local sellList, bestPetName = ChristmasRng.getSellablePets()
+		if #sellList == 0 then
+			return false, "no pets below best"
+		end
+
+		local approachRemote = Util.getRemote(cfg.ApproachRemoteName, 5)
+		if approachRemote then
+			Util.callRemote(approachRemote, cfg.MerchantName)
+		end
+
+		if cfg.SellRemoteName then
+			local sellRemote = Util.getRemote(cfg.SellRemoteName, 5)
+			if sellRemote then
+				local uidMap = {}
+				for _, pet in sellList do
+					uidMap[pet.uid] = pet.amount
+				end
+				local ok, res
+				if cfg.SellActionName then
+					ok, res = Util.callRemote(sellRemote, cfg.InstanceName, cfg.SellActionName, uidMap)
+				else
+					ok, res = Util.callRemote(sellRemote, uidMap)
+				end
+				Util.log(cfg.Debug, "[ChristmasSellPets]", "sold", #sellList, "pets below", tostring(bestPetName), "| ok:", ok, "| res:", res)
+				if ok and res ~= false then
+					UI.setStatus(
+						string.format("Sold %d pets below %s", #sellList, tostring(bestPetName)),
+						"Continue Rolling & Upgrading ChristmasRNG"
+					)
+					return true, res
+				end
+			end
+		end
+
+		task.wait(0.25)
+		local clicked = clickMerchantSellButton()
+		if clicked then
+			UI.setStatus(
+				string.format("Selling %d pets below %s", #sellList, tostring(bestPetName)),
+				"Continue Rolling & Upgrading ChristmasRNG"
+			)
+		end
+		return clicked, #sellList
+	end
+
+	ChristmasRng.SellWorker = Util.createWorker("AutoChristmasSellPets", function(worker)
+		print("[ChristmasSellPets] loaded | toggle:", cfg.SellToggleKey.Name, "| protected: Huge/Titanic/Gargantuan")
+		while not State.Destroyed and worker.Running do
+			ChristmasRng.sellBelowBestPets()
+			task.wait(cfg.SellInterval)
+		end
+	end)
 end
 
 -- ============================================================================
@@ -4069,6 +4302,7 @@ do
 				ChristmasRng.UpgradeWorker.Stop()
 				ChristmasRng.ZoneWorker.Stop()
 				ChristmasRng.FactoryWorker.Stop()
+				ChristmasRng.SellWorker.Stop()
 				worker.Running = false
 				break
 			end
@@ -4085,6 +4319,9 @@ do
 			end
 			if cfg.AutoFactory and not ChristmasRng.FactoryWorker.IsRunning() then
 				ChristmasRng.FactoryWorker.Start()
+			end
+			if cfg.AutoSellPets and not ChristmasRng.SellWorker.IsRunning() then
+				ChristmasRng.SellWorker.Start()
 			end
 			if Config.EventPass.AutoStart and not EventPass.Worker.IsRunning() then
 				EventPass.Worker.Start()
@@ -4956,6 +5193,7 @@ local keyBindings = {
 	[Config.ChristmasRng.ZoneToggleKey] = ChristmasRng.ZoneWorker.Toggle,
 	[Config.ChristmasRng.RollToggleKey] = ChristmasRng.RollWorker.Toggle,
 	[Config.ChristmasRng.FactoryToggleKey] = ChristmasRng.FactoryWorker.Toggle,
+	[Config.ChristmasRng.SellToggleKey] = ChristmasRng.SellWorker.Toggle,
 	[Config.ChristmasRng.FarmToggleKey] = ChristmasRng.FarmWorker.Toggle,
 	[Config.EventPass.ToggleKey] = EventPass.Worker.Toggle,
 	[Config.AutoEquipBest.ToggleKey] = EquipBest.Worker.Toggle,
@@ -5030,6 +5268,7 @@ else
 	if Config.ChristmasRng.AutoZone then ChristmasRng.ZoneWorker.Start() end
 	if Config.ChristmasRng.AutoRoll then ChristmasRng.RollWorker.Start() end
 	if Config.ChristmasRng.AutoFactory then ChristmasRng.FactoryWorker.Start() end
+	if Config.ChristmasRng.AutoSellPets then ChristmasRng.SellWorker.Start() end
 	if Config.ChristmasRng.AutoFarmAllPets then ChristmasRng.FarmWorker.Start() end
 	if Config.EventPass.AutoStart then EventPass.Worker.Start() end
 	if Config.AutoEquipBest.AutoStart then EquipBest.Worker.Start() end
@@ -5143,6 +5382,14 @@ local api = {
 	ToggleAutoPeppermintFactory = ChristmasRng.FactoryWorker.Toggle,
 	IsAutoPeppermintFactoryRunning = ChristmasRng.FactoryWorker.IsRunning,
 	BindPeppermintFactoryPet = ChristmasRng.bindFactoryPet,
+
+	AutoChristmasSellPets = ChristmasRng.SellWorker.Start,
+	StopAutoChristmasSellPets = ChristmasRng.SellWorker.Stop,
+	SetAutoChristmasSellPets = ChristmasRng.SellWorker.Set,
+	ToggleAutoChristmasSellPets = ChristmasRng.SellWorker.Toggle,
+	IsAutoChristmasSellPetsRunning = ChristmasRng.SellWorker.IsRunning,
+	GetSellablePets = ChristmasRng.getSellablePets,
+	SellBelowBestPets = ChristmasRng.sellBelowBestPets,
 
 	AutoChristmasFarm = ChristmasRng.FarmWorker.Start,
 	StopAutoChristmasFarm = ChristmasRng.FarmWorker.Stop,
