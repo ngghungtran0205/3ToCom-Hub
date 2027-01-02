@@ -1,0 +1,14 @@
+{
+  "name": "3tc-ps99-trackstat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "3TC Hub Pet Simulator 99 & ChristmasRNG Live Web Trackstat Dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0"
+  }
+}

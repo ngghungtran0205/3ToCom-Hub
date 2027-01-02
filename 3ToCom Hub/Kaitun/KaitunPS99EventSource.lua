@@ -163,7 +163,7 @@ local Config = {
 		-- Auto Sell Pets Below Best Pet (NEVER sells Huge / Titanic / Gargantuan / Locked / Best)
 		AutoSellPets = true,
 		SellToggleKey = Enum.KeyCode.F9,
-		SellInterval = 10.0,
+		SellInterval = 8.0,
 		MerchantName = "ChristmasRngPetMerchant", -- verified
 		ApproachRemoteName = "Machines: Mark Approached", -- verified
 		-- Unverified sell remote/action: leave nil until confirmed via RemoteSpy
@@ -171,18 +171,47 @@ local Config = {
 		SellActionName = nil,
 		ProtectedPetKeywords = { "huge", "titanic", "gargantuan" },
 
+		-- Disable Crafting & Selling Machine Popup Visuals / Particles
+		DisableCraftingSellVisuals = true,
+		MachineVisualKeywords = {
+			"merchant",
+			"petmerchant",
+			"dicemerchant",
+			"dicetable",
+			"crafting",
+			"halloween",
+			"sell",
+			"craftanim",
+			"dicecraft",
+			"potioncraft",
+		},
+
 		-- Auto Buy Dice (ChristmasRngDiceMerchant) & Craft/Use Best Dice (ChristmasRngDiceTable)
 		AutoDiceMerchant = true,
 		DiceMerchantName = "ChristmasRngDiceMerchant", -- verified
-		DiceMode = "craft", -- "craft" = keep dice for crafting best dice, "use" = use directly, "both" = craft & use best
+		DiceMode = "both", -- "craft" = craft only, "use" = use directly, "both" = craft best & use when no buff
 		DiceMerchantInterval = 6.0,
 		DiceBuyRemoteName = nil, -- unverified; clicks Merchant Buy UI when nil
 
 		AutoCraftDice = true,
 		DiceTableName = "ChristmasRngDiceTable", -- verified
-		DiceCraftInterval = 6.0,
+		DiceCraftInterval = 5.0,
 		DiceCraftRemoteName = nil, -- unverified; clicks Dice Table Craft UI when nil
-		DiceUseRemoteName = nil, -- unverified; only uses best dice when no dice buff is active
+
+		-- Verified remote for consuming Lucky Dice & Luck Buff items (e.g. VO_Deliver:InvokeServer("Lucky Dice II V3", 1))
+		DiceUseRemoteName = "VO_Deliver", -- verified
+		AutoUseLuckItems = true,
+		LuckBuffKeywords = {
+			"lucky dice",
+			"mega lucky dice",
+			"fire dice",
+			"golden dice",
+			"dice",
+			"lucky",
+			"clover",
+			"cocktail",
+		},
+		LuckUseCooldown = 12.0,
 
 		-- Auto Craft Best Potion (verified HalloweenCraftingMachine_GetQueue)
 		AutoCraftPotion = true,
@@ -190,8 +219,9 @@ local Config = {
 		PotionCraftRemoteName = nil, -- unverified; clicks Crafting UI Craft button when nil
 		PotionCraftInterval = 6.0,
 
-		-- Auto Break Event Chest when spawned (verified Breakables_PlayerDealDamage)
+		-- Auto Break Event Chest + Auto Farm Season Pass Station Breakables (Snow Globe) & Collect Loot
 		AutoBreakChest = true,
+		AutoFarmPass = true, -- farms Snow Globe / station breakables & collects loot for Season Pass Quests beside chests
 		ChestDealDamageRemote = "Breakables_PlayerDealDamage", -- verified
 		ChestJoinPetsRemote = "Breakables_JoinPetBulk", -- verified
 		ChestIds = { "171073" }, -- verified chest breakable ID + auto-detects any spawned chest breakable
@@ -223,6 +253,18 @@ local Config = {
 				Side = "E",
 				Cost = {
 					A = 10000,
+					S = "E",
+					T = 1,
+					C = "Currency",
+					I = "ChristmasRngCoins",
+				},
+			},
+			{
+				Pass = "Winter 2026",
+				Id = "w2_sled_1_1",
+				Side = "E",
+				Cost = {
+					A = 12000,
 					S = "E",
 					T = 1,
 					C = "Currency",
@@ -2072,18 +2114,89 @@ do
 		return sellList, bestPetName
 	end
 
-	local function clickMerchantSellButton()
+	-- Suppress crafting & selling machine popup GUIs and particle effects (never hides 3TC Hub GUIs)
+	local function isOwnHubGui(inst)
+		if not inst then
+			return false
+		end
+		return inst:FindFirstAncestor("KaitunPS99EventStatus") ~= nil
+			or inst:FindFirstAncestor("TCHubOverlayGui") ~= nil
+			or inst:FindFirstAncestor("TCHubPS99TrackstatGui") ~= nil
+			or inst.Name == "KaitunPS99EventStatus"
+			or inst.Name == "TCHubOverlayGui"
+			or inst.Name == "TCHubPS99TrackstatGui"
+	end
+
+	function ChristmasRng.hideMachineVisuals()
+		if State.Destroyed or not cfg.DisableCraftingSellVisuals then
+			return
+		end
+		local playerGui = localPlayer:FindFirstChild("PlayerGui")
+		if playerGui then
+			for _, gui in playerGui:GetChildren() do
+				if gui:IsA("ScreenGui") and not isOwnHubGui(gui) then
+					if matchesKeyword(gui.Name, cfg.MachineVisualKeywords) then
+						pcall(function()
+							gui.Enabled = false
+						end)
+					else
+						for _, child in gui:GetChildren() do
+							if child:IsA("GuiObject") and child.Visible and matchesKeyword(child.Name, cfg.MachineVisualKeywords) then
+								pcall(function()
+									child.Visible = false
+								end)
+							end
+						end
+					end
+				end
+			end
+		end
+		-- Disable noisy particle/beam visuals on crafting/merchant machines in ChristmasRng
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = things and things:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		local xmasActive = active and active:FindFirstChild(cfg.InstanceName)
+		if xmasActive then
+			for _, desc in xmasActive:GetDescendants() do
+				if desc:IsA("ParticleEmitter") or desc:IsA("Beam") or desc:IsA("Trail") then
+					local pName = if desc.Parent then desc.Parent.Name:lower() else ""
+					if matchesKeyword(pName, cfg.MachineVisualKeywords) then
+						pcall(function()
+							desc.Enabled = false
+						end)
+					end
+				end
+			end
+		end
+	end
+
+	local function clickMerchantSellButton(sellList)
 		local playerGui = localPlayer:FindFirstChild("PlayerGui")
 		if not playerGui then
 			return false
 		end
+		-- Build lowercase lookup of non-protected sellable pet names
+		local sellableNames = {}
+		if type(sellList) == "table" then
+			for _, pet in sellList do
+				if type(pet.id) == "string" then
+					sellableNames[pet.id:lower()] = true
+				end
+			end
+		end
+
+		local sellButtons = {}
+		local confirmButtons = {}
 		for _, desc in playerGui:GetDescendants() do
-			if desc:IsA("GuiButton") and desc.Visible and desc:FindFirstAncestor("KaitunPS99EventStatus") == nil then
+			if desc:IsA("GuiButton") and not isOwnHubGui(desc) then
 				local cur = desc.Parent
 				local inMerchantGui = false
 				while cur and cur ~= game do
 					local cLower = cur.Name:lower()
-					if string.find(cLower, "merchant", 1, true) or string.find(cLower, "sell", 1, true) then
+					if string.find(cLower, "merchant", 1, true)
+						or string.find(cLower, "sell", 1, true)
+						or string.find(cLower, "petmerchant", 1, true)
+					then
 						inMerchantGui = true
 						break
 					end
@@ -2103,15 +2216,47 @@ do
 						end
 					end
 					local isRobuxBtn = string.find(combined, "robux", 1, true) ~= nil or string.find(combined, "r$", 1, true) ~= nil
-					if not isRobuxBtn and string.find(combined, "sell", 1, true) then
-						if Util.clickGuiButton(desc) then
-							return true
+					local isProtectedBtn = isProtectedPet(combined)
+					if not isRobuxBtn and not isProtectedBtn then
+						if string.find(combined, "confirm", 1, true) or combined == "yes" or string.find(combined, "yes", 1, true) then
+							table.insert(confirmButtons, desc)
+						elseif string.find(combined, "sell", 1, true) then
+							-- Prioritize buttons matching a specific sellable pet or non-protected sell action
+							local parentText = if desc.Parent then desc.Parent.Name:lower() else ""
+							if not isProtectedPet(parentText) then
+								local matchesPet = false
+								for petNameLower in sellableNames do
+									if string.find(combined, petNameLower, 1, true) or string.find(parentText, petNameLower, 1, true) then
+										matchesPet = true
+										break
+									end
+								end
+								if matchesPet then
+									table.insert(sellButtons, 1, desc)
+								else
+									table.insert(sellButtons, desc)
+								end
+							end
 						end
 					end
 				end
 			end
 		end
-		return false
+
+		local clickedAny = false
+		for i = 1, math.min(#sellButtons, 5) do
+			if Util.clickGuiButton(sellButtons[i]) then
+				clickedAny = true
+				task.wait(0.08)
+			end
+		end
+		if clickedAny and #confirmButtons > 0 then
+			task.wait(0.1)
+			for _, cBtn in confirmButtons do
+				Util.clickGuiButton(cBtn)
+			end
+		end
+		return clickedAny
 	end
 
 	function ChristmasRng.sellBelowBestPets()
@@ -2123,13 +2268,34 @@ do
 			return false, "no pets below best"
 		end
 
-		-- 1. Approach ChristmasRngPetMerchant using verified remote
+		-- 1. Smoothly move to ChristmasRngPetMerchant and touch its pad if present
+		ChristmasRng.moveToMachine({ "petmerchant", "pet merchant", "sellmerchant" }, "Pet Merchant")
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = things and things:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		local xmasActive = active and active:FindFirstChild(cfg.InstanceName)
+		if xmasActive then
+			for _, desc in xmasActive:GetDescendants() do
+				local nLower = desc.Name:lower()
+				if desc:IsA("BasePart") and (string.find(nLower, "petmerchant", 1, true) or string.find(nLower, "merchant", 1, true)) then
+					if string.find(nLower, "pad", 1, true) or string.find(nLower, "touch", 1, true) or string.find(nLower, "petmerchant", 1, true) then
+						Util.touchPart(desc)
+						break
+					end
+				end
+			end
+		end
+
+		-- 2. Approach ChristmasRngPetMerchant using verified remote
 		local approachRemote = Util.getRemote(cfg.ApproachRemoteName, 5)
 		if approachRemote then
 			Util.callRemote(approachRemote, cfg.MerchantName)
 		end
 
-		-- 2. If exact sell remote is configured, invoke it with only non-protected UIDs below best pet
+		-- Hide merchant popup visuals immediately if enabled
+		ChristmasRng.hideMachineVisuals()
+
+		-- 3. If exact sell remote is configured, invoke it with only non-protected UIDs below best pet
 		if cfg.SellRemoteName then
 			local sellRemote = Util.getRemote(cfg.SellRemoteName, 5)
 			if sellRemote then
@@ -2154,15 +2320,17 @@ do
 			end
 		end
 
-		-- 3. Fallback: click visible Merchant Sell button if UI opened on approach
-		task.wait(0.25)
-		local clicked = clickMerchantSellButton()
+		-- 4. Fallback: click Merchant Sell button silently (works even when popup visual is hidden)
+		task.wait(0.2)
+		ChristmasRng.hideMachineVisuals()
+		local clicked = clickMerchantSellButton(sellList)
 		if clicked then
 			Status.set(
-				string.format("Selling %d pets below %s", #sellList, tostring(bestPetName)),
+				string.format("Sold %d pets below %s", #sellList, tostring(bestPetName)),
 				"Continue Rolling & Upgrading ChristmasRNG"
 			)
 		end
+		ChristmasRng.hideMachineVisuals()
 		return clicked, #sellList
 	end
 
@@ -2224,7 +2392,7 @@ do
 		return Util.smoothMoveTo(CFrame.new(pos + Vector3.new(0, 3, 4)))
 	end
 
-	-- Shared helper: click non-Robux button inside a matching machine GUI
+	-- Shared helper: click non-Robux button inside a matching machine GUI (works even if visual is hidden)
 	local function clickMachineGuiButton(guiKeywords, buttonKeyword)
 		local playerGui = localPlayer:FindFirstChild("PlayerGui")
 		if not playerGui then
@@ -2232,7 +2400,7 @@ do
 		end
 		local matches = {}
 		for _, desc in playerGui:GetDescendants() do
-			if desc:IsA("GuiButton") and desc.Visible and desc:FindFirstAncestor("KaitunPS99EventStatus") == nil then
+			if desc:IsA("GuiButton") and not isOwnHubGui(desc) then
 				local cur = desc.Parent
 				local inTargetGui = false
 				while cur and cur ~= game do
@@ -2282,6 +2450,7 @@ do
 		if approach then
 			Util.callRemote(approach, cfg.DiceMerchantName)
 		end
+		ChristmasRng.hideMachineVisuals()
 		if cfg.DiceBuyRemoteName then
 			local remote = Util.getRemote(cfg.DiceBuyRemoteName, 5)
 			if remote then
@@ -2292,11 +2461,13 @@ do
 				end
 			end
 		end
-		task.wait(0.2)
+		task.wait(0.15)
+		ChristmasRng.hideMachineVisuals()
 		local clicked = clickMachineGuiButton({ "dicemerchant", "merchant", "dice" }, "buy")
 		if clicked then
 			Status.set("Buying Dice at Dice Merchant", if cfg.DiceMode == "craft" then "Keep for Crafting Best Dice" else "Use Dice when no buff")
 		end
+		ChristmasRng.hideMachineVisuals()
 		return clicked
 	end
 
@@ -2308,7 +2479,37 @@ do
 		end
 	end)
 
-	-- 7. Auto Craft Best Dice (ChristmasRngDiceTable) & Use Only When No Active Dice Buff
+	-- 7. Auto Craft Best Dice (ChristmasRngDiceTable) & Use Best Dice / Luck Items (verified VO_Deliver)
+	local lastLuckItemUsedAt = {}
+
+	local function scoreLuckItem(idStr, tierNum)
+		local low = tostring(idStr or ""):lower()
+		local score = (tonumber(tierNum) or 1) * 10
+		local vNum = tonumber(low:match("v(%d+)"))
+		if vNum then
+			score += vNum * 100
+		end
+		if string.find(low, "mega", 1, true) then
+			score += 400
+		end
+		if string.find(low, "fire", 1, true) or string.find(low, "golden", 1, true) then
+			score += 250
+		end
+		if string.find(low, "iii", 1, true) then
+			score += 90
+		elseif string.find(low, "ii", 1, true) then
+			score += 60
+		end
+		if string.find(low, "dice", 1, true) then
+			score += 500
+		elseif string.find(low, "cocktail", 1, true) or string.find(low, "clover", 1, true) then
+			score += 300
+		elseif string.find(low, "lucky", 1, true) then
+			score += 200
+		end
+		return score
+	end
+
 	function ChristmasRng.hasActiveDiceBuff()
 		local data = Util.getSaveData()
 		if type(data) == "table" then
@@ -2317,7 +2518,7 @@ do
 				if type(tbl) == "table" then
 					for k, v in tbl do
 						local kLower = tostring(k):lower()
-						if string.find(kLower, "dice", 1, true) or string.find(kLower, "lucky", 1, true) then
+						if string.find(kLower, "dice", 1, true) then
 							if type(v) == "number" and v > 0 then
 								return true
 							elseif type(v) == "table" and next(v) ~= nil then
@@ -2339,6 +2540,86 @@ do
 		return false
 	end
 
+	function ChristmasRng.useBestDiceAndLuckItems()
+		if State.Destroyed or not cfg.DiceUseRemoteName then
+			return false
+		end
+		local useRemote = Util.getRemote(cfg.DiceUseRemoteName, 5)
+		if not useRemote then
+			return false
+		end
+		local data = Util.getSaveData()
+		local inv = type(data) == "table" and data.Inventory
+		if type(inv) ~= "table" then
+			return false
+		end
+
+		local bestDice, bestDiceScore = nil, -1
+		local luckItems = {}
+
+		local buckets = { inv.Misc, inv.Consumable, inv.Dice, inv.Potion, inv.Fruit }
+		for _, bucket in buckets do
+			if type(bucket) == "table" then
+				for _, entry in bucket do
+					if type(entry) == "table" and type(entry.id) == "string" then
+						local amt = tonumber(entry._am) or 1
+						if amt > 0 then
+							local id = entry.id
+							local low = id:lower()
+							if string.find(low, "dice", 1, true) then
+								local sc = scoreLuckItem(id, entry.tn)
+								if sc > bestDiceScore then
+									bestDiceScore = sc
+									bestDice = id
+								end
+							elseif cfg.AutoUseLuckItems and matchesKeyword(id, cfg.LuckBuffKeywords) then
+								table.insert(luckItems, {
+									id = id,
+									score = scoreLuckItem(id, entry.tn),
+								})
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local usedAny = false
+		local now = os.clock()
+
+		-- 1. Use best Lucky Dice via verified VO_Deliver:InvokeServer(itemId, 1) when no dice buff is active
+		if bestDice and not ChristmasRng.hasActiveDiceBuff() then
+			if now - (lastLuckItemUsedAt[bestDice] or 0) >= cfg.LuckUseCooldown then
+				local ok, res = Util.callRemote(useRemote, bestDice, 1)
+				lastLuckItemUsedAt[bestDice] = now
+				Util.log("[ChristmasDice]", "VO_Deliver", bestDice, "x1 | ok:", ok, "| res:", res)
+				if ok and res ~= false then
+					usedAny = true
+					Status.set("Used " .. tostring(bestDice) .. " (Luck Buff)", "Roll ChristmasRNG with Dice Buff")
+				end
+			end
+		end
+
+		-- 2. Also consume best luck-buffing item/potion via VO_Deliver:InvokeServer(itemId, 1)
+		if cfg.AutoUseLuckItems and #luckItems > 0 then
+			table.sort(luckItems, function(a, b)
+				return a.score > b.score
+			end)
+			local topLuck = luckItems[1]
+			if topLuck and now - (lastLuckItemUsedAt[topLuck.id] or 0) >= cfg.LuckUseCooldown then
+				local ok, res = Util.callRemote(useRemote, topLuck.id, 1)
+				lastLuckItemUsedAt[topLuck.id] = now
+				Util.log("[ChristmasLuck]", "VO_Deliver", topLuck.id, "x1 | ok:", ok, "| res:", res)
+				if ok and res ~= false then
+					usedAny = true
+					Status.set("Used Luck Buff (" .. tostring(topLuck.id) .. ")", "Roll ChristmasRNG with Max Luck")
+				end
+			end
+		end
+
+		return usedAny
+	end
+
 	function ChristmasRng.craftAndUseBestDice()
 		if State.Destroyed then
 			return false
@@ -2350,6 +2631,7 @@ do
 			if approach then
 				Util.callRemote(approach, cfg.DiceTableName)
 			end
+			ChristmasRng.hideMachineVisuals()
 			if cfg.DiceCraftRemoteName then
 				local craftRemote = Util.getRemote(cfg.DiceCraftRemoteName, 5)
 				if craftRemote then
@@ -2359,50 +2641,28 @@ do
 					end
 				end
 			else
-				task.wait(0.2)
+				task.wait(0.15)
+				ChristmasRng.hideMachineVisuals()
 				if clickMachineGuiButton({ "dicetable", "dice", "craft" }, "craft") then
 					Status.set("Crafting Best Dice at Dice Table", "Use Best Dice when no buff active")
 				end
+				ChristmasRng.hideMachineVisuals()
 			end
 		end
 
-		-- 2. Use best dice ONLY when player has no active dice buff
-		if not ChristmasRng.hasActiveDiceBuff() and cfg.DiceUseRemoteName then
-			local useRemote = Util.getRemote(cfg.DiceUseRemoteName, 5)
-			if useRemote then
-				local data = Util.getSaveData()
-				local inv = data and data.Inventory
-				local misc = type(inv) == "table" and (inv.Misc or inv.Consumable or inv.Dice)
-				local bestUid, bestName = nil, nil
-				if type(misc) == "table" then
-					for uid, entry in misc do
-						if type(entry) == "table" and type(entry.id) == "string" and string.find(entry.id:lower(), "dice", 1, true) then
-							bestUid = tostring(uid)
-							bestName = entry.id
-						end
-					end
-				end
-				if bestUid then
-					local ok, res = Util.callRemote(useRemote, bestUid)
-					if ok and res ~= false then
-						Status.set("Used Best Dice (" .. tostring(bestName) .. ")", "Roll ChristmasRNG with Dice Buff")
-						return true
-					end
-				end
-			end
-		end
-		return false
+		-- 2. Consume best Lucky Dice & luck-buffing items via verified VO_Deliver remote
+		return ChristmasRng.useBestDiceAndLuckItems()
 	end
 
 	ChristmasRng.DiceCraftWorker = Util.createWorker("ChristmasCraftDice", function(worker)
-		print("[ChristmasCraftDice] loaded | table:", cfg.DiceTableName)
+		print("[ChristmasCraftDice] loaded | table:", cfg.DiceTableName, "| useRemote:", tostring(cfg.DiceUseRemoteName))
 		while not State.Destroyed and worker.Running do
 			ChristmasRng.craftAndUseBestDice()
 			task.wait(cfg.DiceCraftInterval)
 		end
 	end)
 
-	-- 8. Auto Craft Best Potion (verified HalloweenCraftingMachine_GetQueue)
+	-- 8. Auto Craft Best Potion (verified HalloweenCraftingMachine_GetQueue) — visuals suppressed
 	function ChristmasRng.craftBestPotion()
 		if State.Destroyed then
 			return false
@@ -2413,6 +2673,7 @@ do
 			local okQ, queueData = Util.callRemote(queueRemote)
 			Util.log("[ChristmasCraftPotion]", "queue ok:", okQ, "| data:", queueData)
 		end
+		ChristmasRng.hideMachineVisuals()
 		if cfg.PotionCraftRemoteName then
 			local craftRemote = Util.getRemote(cfg.PotionCraftRemoteName, 5)
 			if craftRemote then
@@ -2427,6 +2688,7 @@ do
 		if clicked then
 			Status.set("Crafting Best Potion", "Continue ChristmasRNG Farm")
 		end
+		ChristmasRng.hideMachineVisuals()
 		return clicked
 	end
 
@@ -2438,60 +2700,80 @@ do
 		end
 	end)
 
-	-- 9. Auto Break Event Chest When It Spawns (verified Breakables_PlayerDealDamage)
-	local function getSpawnedChestIds()
-		local ids, seen = {}, {}
-		local firstPos = nil
-		local function addId(idStr, inst)
-			if idStr and idStr ~= "" and not seen[idStr] then
-				seen[idStr] = true
-				table.insert(ids, idStr)
-				if not firstPos and inst then
-					firstPos = Util.getInstancePosition(inst)
-				end
+	-- 9. Auto Break Event Chest + Auto Farm Season Pass Station Breakables (Snow Globe) & Collect Loot
+	local function readBreakableId(inst)
+		for _, attr in { "Id", "ID", "id", "BreakableId", "BreakableID" } do
+			local v = inst:GetAttribute(attr)
+			if v ~= nil then
+				return tostring(v)
 			end
 		end
-
-		local function readBreakableId(inst)
-			for _, attr in { "Id", "ID", "id", "BreakableId", "BreakableID" } do
-				local v = inst:GetAttribute(attr)
-				if v ~= nil then
-					return tostring(v)
-				end
-			end
-			if tonumber(inst.Name) then
-				return inst.Name
-			end
-			return nil
+		if tonumber(inst.Name) then
+			return inst.Name
 		end
+		return nil
+	end
 
-		local function isChestBreakable(inst)
-			local nameLower = inst.Name:lower()
-			if string.find(nameLower, "chest", 1, true) then
+	local function isChestBreakable(inst)
+		local nameLower = inst.Name:lower()
+		if string.find(nameLower, "chest", 1, true) then
+			return true
+		end
+		for _, attr in { "Class", "BreakableClass", "Type", "Id", "Name" } do
+			local v = inst:GetAttribute(attr)
+			if v ~= nil and string.find(tostring(v):lower(), "chest", 1, true) then
 				return true
 			end
-			for _, attr in { "Class", "BreakableClass", "Type", "Id", "Name" } do
-				local v = inst:GetAttribute(attr)
-				if v ~= nil and string.find(tostring(v):lower(), "chest", 1, true) then
+		end
+		local id = readBreakableId(inst)
+		if id then
+			for _, knownId in cfg.ChestIds do
+				if tostring(knownId) == id then
 					return true
 				end
 			end
-			local id = readBreakableId(inst)
-			if id then
-				for _, knownId in cfg.ChestIds do
-					if tostring(knownId) == id then
-						return true
+		end
+		return false
+	end
+
+	local function getEventBreakables()
+		local chestIds, stationIds = {}, {}
+		local seen = {}
+		local chestPos, stationPos = nil, nil
+		local root = Util.getRootPart()
+		local rootPos = if root then root.Position else nil
+		local bestStationDist = math.huge
+
+		local function consider(inst)
+			if not inst or not inst.Parent then
+				return
+			end
+			local idStr = readBreakableId(inst)
+			if not idStr or idStr == "" or seen[idStr] then
+				return
+			end
+			seen[idStr] = true
+			local pos = Util.getInstancePosition(inst)
+			if isChestBreakable(inst) then
+				table.insert(chestIds, idStr)
+				if not chestPos and pos then
+					chestPos = pos
+				end
+			elseif cfg.AutoFarmPass then
+				table.insert(stationIds, idStr)
+				if pos then
+					local d = if rootPos then (pos - rootPos).Magnitude else 0
+					if d < bestStationDist then
+						bestStationDist = d
+						stationPos = pos
 					end
 				end
 			end
-			return false
 		end
 
 		for _, tag in { "Breakable", "Breakables" } do
 			for _, inst in CollectionService:GetTagged(tag) do
-				if inst and inst.Parent and isChestBreakable(inst) then
-					addId(readBreakableId(inst), inst)
-				end
+				consider(inst)
 			end
 		end
 
@@ -2499,13 +2781,39 @@ do
 		local breakablesFolder = (things and things:FindFirstChild("Breakables")) or workspace:FindFirstChild("Breakables")
 		if breakablesFolder then
 			for _, inst in breakablesFolder:GetChildren() do
-				if isChestBreakable(inst) then
-					addId(readBreakableId(inst), inst)
-				end
+				consider(inst)
 			end
 		end
 
-		return ids, firstPos
+		return chestIds, chestPos, stationIds, stationPos
+	end
+
+	local function collectEventLoot()
+		local root = Util.getRootPart()
+		if not root then
+			return 0
+		end
+		local collected = 0
+		local things = workspace:FindFirstChild("__THINGS")
+		if not things then
+			return 0
+		end
+		for _, folderName in { "Lootbags", "Orbs" } do
+			local folder = things:FindFirstChild(folderName)
+			if folder then
+				for _, item in folder:GetChildren() do
+					local part = if item:IsA("BasePart") then item else item:FindFirstChildWhichIsA("BasePart", true)
+					if part then
+						pcall(function()
+							part.CFrame = root.CFrame
+						end)
+						Util.touchPart(part)
+						collected += 1
+					end
+				end
+			end
+		end
+		return collected
 	end
 
 	ChristmasRng.ChestWorker = Util.createWorker("ChristmasBreakChest", function(worker)
@@ -2516,36 +2824,52 @@ do
 			worker.Running = false
 			return
 		end
-		print("[ChristmasBreakChest] loaded | watching for spawned chests...")
+		print("[ChristmasBreakChest] loaded | farming Spawned Chests + Season Pass Station Breakables...")
 		local cycle = 0
 		while not State.Destroyed and worker.Running do
-			local chestIds, chestPos = getSpawnedChestIds()
-			if #chestIds > 0 then
+			local chestIds, chestPos, stationIds, stationPos = getEventBreakables()
+
+			-- Priority 1: Spawned Event Chests; Priority 2: Snow Globe / Station Breakables for Season Pass Quests
+			local targetIds = if #chestIds > 0 then chestIds else stationIds
+			local targetPos = if #chestIds > 0 then chestPos else stationPos
+			local isChest = (#chestIds > 0)
+
+			if #targetIds > 0 then
 				cycle += 1
-				if chestPos then
+				if targetPos then
 					local root = Util.getRootPart()
-					if root and (root.Position - chestPos).Magnitude > 18 then
-						Status.set("Moving to Spawned Chest (#" .. tostring(chestIds[1]) .. ")", "Break Chest & Collect Loot")
-						Util.smoothMoveTo(CFrame.new(chestPos + Vector3.new(0, 3, 5)))
+					if root and (root.Position - targetPos).Magnitude > 20 then
+						Status.set(
+							if isChest then ("Moving to Spawned Chest (#" .. tostring(targetIds[1]) .. ")") else "Moving to Season Pass Station Breakables",
+							"Break & Collect Loot"
+						)
+						Util.smoothMoveTo(CFrame.new(targetPos + Vector3.new(0, 3, 5)))
 					end
 				end
-				Status.set("Breaking Spawned Chest (#" .. tostring(chestIds[1]) .. ")", "Collect Loot & Continue ChristmasRNG")
-				for _, id in chestIds do
-					Util.callRemote(damageRemote, id)
+				Status.set(
+					if isChest then ("Breaking Spawned Chest (#" .. tostring(targetIds[1]) .. ")") else ("Farming Season Pass Breakables (" .. tostring(#targetIds) .. ")"),
+					"Collect Loot & Progress Season Pass"
+				)
+				local limit = math.min(#targetIds, if isChest then #targetIds else 12)
+				for i = 1, limit do
+					Util.callRemote(damageRemote, targetIds[i])
 				end
 				if joinRemote and cycle % 4 == 1 then
 					local petUids = collectPetUids()
 					if #petUids > 0 then
 						local map = {}
-						for i, id in chestIds do
-							map[id] = petUids[((i - 1) % #petUids) + 1]
+						for i = 1, limit do
+							map[targetIds[i]] = petUids[((i - 1) % #petUids) + 1]
 						end
 						Util.callRemote(joinRemote, map)
 					end
 				end
+				-- Always pull & collect dropped Lootbags/Orbs so "Collect loot from 20 station breakables" completes
+				collectEventLoot()
 				task.wait(cfg.ChestDamageInterval)
 			else
-				task.wait(0.75)
+				collectEventLoot()
+				task.wait(0.6)
 			end
 		end
 	end)
@@ -2749,6 +3073,84 @@ do
 		return false
 	end
 
+	local function collectPassItems(passName, serverData)
+		local list, seen = {}, {}
+		local function addCandidate(id, side, cost, entry)
+			if not id or id == "" then
+				return
+			end
+			local key = tostring(id) .. "::" .. tostring(side or "E")
+			if seen[key] then
+				return
+			end
+			if not isSafeCost(cost, side, entry) then
+				return
+			end
+			seen[key] = true
+			table.insert(list, {
+				Pass = passName,
+				Id = tostring(id),
+				Side = side or (type(cost) == "table" and cost.S) or "E",
+				Cost = cost,
+				Entry = entry,
+			})
+		end
+
+		-- 1. Seed with verified items from Config.EventPass.Items
+		for _, item in cfg.Items do
+			if item.Pass == nil or item.Pass == passName then
+				addCandidate(item.Id, item.Side, item.Cost, item)
+			end
+		end
+
+		-- 2. Recursively extract items from EventPass_Get(passName) response & __DIRECTORY.EventPasses
+		local function scanTable(tbl, depth)
+			if type(tbl) ~= "table" or depth > 5 then
+				return
+			end
+			for k, v in tbl do
+				if type(v) == "table" then
+					local id = v.Id or v.id or v.ItemId or (type(k) == "string" and (v.Cost or v.Price or v.Side or v.S) and k)
+					local cost = v.Cost or v.Price
+					local side = v.Side or v.S or (type(cost) == "table" and cost.S) or "E"
+					if id and (cost ~= nil or v.Free == true or v.IsFree == true) then
+						-- Normalize cost table if it's a currency amount
+						if type(cost) == "number" and cost > 0 then
+							cost = { A = cost, S = side, T = 1, C = "Currency", I = "ChristmasRngCoins" }
+						end
+						addCandidate(id, side, cost, v)
+					end
+					scanTable(v, depth + 1)
+				end
+			end
+		end
+
+		if type(serverData) == "table" then
+			scanTable(serverData, 1)
+		end
+
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local passesDir = dir and dir:FindFirstChild("EventPasses")
+		if passesDir then
+			for _, mod in passesDir:GetDescendants() do
+				if mod:IsA("ModuleScript") and string.find(mod.Name:lower(), passName:lower(), 1, true) then
+					local okReq, passMod = pcall(require, mod)
+					if okReq and type(passMod) == "table" then
+						scanTable(passMod, 1)
+					end
+				end
+			end
+		end
+
+		-- Sort cheaper / free items first so sequential Event Pass nodes unlock in order
+		table.sort(list, function(a, b)
+			local ca = if type(a.Cost) == "table" then (tonumber(a.Cost.A or a.Cost.Amount) or 0) else (tonumber(a.Cost) or 0)
+			local cb = if type(b.Cost) == "table" then (tonumber(b.Cost.A or b.Cost.Amount) or 0) else (tonumber(b.Cost) or 0)
+			return ca < cb
+		end)
+		return list
+	end
+
 	EventPass.Worker = Util.createWorker("EventPass", function(worker)
 		local getRemote = Util.getRemote(cfg.GetRemoteName, 10)
 		if not Util.getRemote(cfg.BuyRemoteName, 10) then
@@ -2756,18 +3158,24 @@ do
 			worker.Running = false
 			return
 		end
-		print("[EventPass] loaded | toggle:", cfg.ToggleKey.Name)
+		print("[EventPass] loaded | toggle:", cfg.ToggleKey.Name, "| auto-claiming free & currency rewards (no Robux)")
 		while not State.Destroyed and worker.Running do
 			for _, passName in cfg.PassNames do
+				local serverData = nil
 				if getRemote then
-					Util.callRemote(getRemote, passName)
+					local okGet, resGet = Util.callRemote(getRemote, passName)
+					if okGet and type(resGet) == "table" then
+						serverData = resGet
+					end
 				end
-				for _, item in cfg.Items do
+				local candidates = collectPassItems(passName, serverData)
+				for _, item in candidates do
 					if State.Destroyed or not worker.Running then
 						break
 					end
-					if item.Pass == nil or item.Pass == passName then
-						if EventPass.buyItem(passName, item.Id, item.Side, item.Cost, item) and cfg.BuyDelay > 0 then
+					if EventPass.buyItem(passName, item.Id, item.Side, item.Cost, item.Entry) then
+						Status.set("Claimed Event Pass (" .. tostring(item.Id) .. ")", "Continue ChristmasRNG & Season Pass")
+						if cfg.BuyDelay > 0 then
 							task.wait(cfg.BuyDelay)
 						end
 					end
