@@ -46,6 +46,14 @@ local Config = {
 		TweenDuration = 0.22,
 	},
 
+	Movement = {
+		SmoothMove = true, -- slowly glide (tween-tele) to farm & crafting machines
+		MoveSpeed = 65, -- studs per second (lower = slower glide)
+		MaxMoveDuration = 4.0,
+		MinMoveDuration = 0.25,
+		MoveToMachines = true, -- glide to Dice Table, Potion Crafting, Merchants, Tree & Chests
+	},
+
 	StarterPet = {
 		Enabled = true,
 		PetName = "Cat", -- e.g. "Cat" or "Dog"
@@ -404,6 +412,105 @@ function Util.touchPart(part, offset)
 	end
 	root.CFrame = CFrame.new(part.Position + (offset or Vector3.new(0, 3, 0)))
 	return true
+end
+
+local activeMoveTween = nil
+
+function Util.getInstancePosition(inst)
+	if not inst then
+		return nil
+	end
+	if inst:IsA("BasePart") then
+		return inst.Position
+	elseif inst:IsA("Model") then
+		local ok, cf = pcall(inst.GetPivot, inst)
+		if ok and typeof(cf) == "CFrame" then
+			return cf.Position
+		end
+		local p = inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+		return if p then p.Position else nil
+	end
+	local p = inst:FindFirstChildWhichIsA("BasePart", true)
+	return if p then p.Position else nil
+end
+
+function Util.smoothMoveTo(targetCFrameOrPos, customSpeed)
+	if State.Destroyed then
+		return false
+	end
+	local root = Util.getRootPart()
+	if not root then
+		return false
+	end
+
+	local targetCF = if typeof(targetCFrameOrPos) == "CFrame"
+		then targetCFrameOrPos
+		elseif typeof(targetCFrameOrPos) == "Vector3" then CFrame.new(targetCFrameOrPos)
+		else nil
+	if not targetCF then
+		return false
+	end
+
+	if activeMoveTween then
+		pcall(activeMoveTween.Cancel, activeMoveTween)
+		activeMoveTween = nil
+	end
+
+	local mCfg = Config.Movement
+	local dist = (root.Position - targetCF.Position).Magnitude
+	if not mCfg.SmoothMove or dist <= 4 then
+		return pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = targetCF
+		end)
+	end
+
+	local speed = math.max(10, tonumber(customSpeed or mCfg.MoveSpeed) or 65)
+	local duration = math.clamp(dist / speed, tonumber(mCfg.MinMoveDuration) or 0.25, tonumber(mCfg.MaxMoveDuration) or 4.0)
+
+	local char = localPlayer.Character
+	local restoredParts = {}
+	if char then
+		for _, desc in char:GetDescendants() do
+			if desc:IsA("BasePart") and desc.CanCollide then
+				restoredParts[desc] = true
+				pcall(function() desc.CanCollide = false end)
+			end
+		end
+	end
+
+	pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end)
+
+	local tw = TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCF })
+	activeMoveTween = tw
+	tw:Play()
+
+	local finished = false
+	tw.Completed:Connect(function()
+		finished = true
+	end)
+	local deadline = os.clock() + duration + 0.2
+	while not finished and not State.Destroyed and activeMoveTween == tw and os.clock() < deadline do
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+		task.wait(0.05)
+	end
+
+	if activeMoveTween == tw then
+		activeMoveTween = nil
+	end
+	for part in restoredParts do
+		if part and part.Parent then
+			pcall(function() part.CanCollide = true end)
+		end
+	end
+	return not State.Destroyed
 end
 
 function Util.createWorker(name, runFn, onStop)
@@ -2067,6 +2174,56 @@ do
 		end
 	end)
 
+	-- Shared helper: smoothly glide (slow-tele) to a ChristmasRNG machine or farm target
+	function ChristmasRng.findMachinePosition(keywords)
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		local xmasActive = active and active:FindFirstChild(cfg.InstanceName)
+		local roots = {}
+		if xmasActive then
+			table.insert(roots, xmasActive)
+		end
+		local instances = things and things:FindFirstChild("Instances")
+		local xmasInst = instances and instances:FindFirstChild(cfg.InstanceName)
+		if xmasInst then
+			table.insert(roots, xmasInst)
+		end
+
+		for _, root in roots do
+			for _, desc in root:GetDescendants() do
+				local nLower = desc.Name:lower()
+				for _, kw in keywords do
+					if string.find(nLower, kw:lower(), 1, true) then
+						local pos = Util.getInstancePosition(desc)
+						if pos then
+							return pos
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	function ChristmasRng.moveToMachine(keywords, label)
+		if State.Destroyed or not Config.Movement.MoveToMachines then
+			return false
+		end
+		local pos = ChristmasRng.findMachinePosition(keywords)
+		if not pos then
+			return false
+		end
+		local root = Util.getRootPart()
+		if root and (root.Position - pos).Magnitude <= 12 then
+			return true
+		end
+		if label then
+			Status.set("Moving to " .. tostring(label) .. "...", "Interact & Continue ChristmasRNG")
+		end
+		return Util.smoothMoveTo(CFrame.new(pos + Vector3.new(0, 3, 4)))
+	end
+
 	-- Shared helper: click non-Robux button inside a matching machine GUI
 	local function clickMachineGuiButton(guiKeywords, buttonKeyword)
 		local playerGui = localPlayer:FindFirstChild("PlayerGui")
@@ -2120,6 +2277,7 @@ do
 		if State.Destroyed then
 			return false
 		end
+		ChristmasRng.moveToMachine({ "dicemerchant", "dice merchant" }, "Dice Merchant")
 		local approach = Util.getRemote(cfg.ApproachRemoteName, 5)
 		if approach then
 			Util.callRemote(approach, cfg.DiceMerchantName)
@@ -2187,6 +2345,7 @@ do
 		end
 		-- 1. Approach ChristmasRngDiceTable & craft best dice (when DiceMode is "craft" or "both")
 		if cfg.DiceMode ~= "use" then
+			ChristmasRng.moveToMachine({ "dicetable", "dice table" }, "Dice Crafting Table")
 			local approach = Util.getRemote(cfg.ApproachRemoteName, 5)
 			if approach then
 				Util.callRemote(approach, cfg.DiceTableName)
@@ -2248,6 +2407,7 @@ do
 		if State.Destroyed then
 			return false
 		end
+		ChristmasRng.moveToMachine({ "halloweencrafting", "crafting", "potion" }, "Potion Crafting Machine")
 		local queueRemote = Util.getRemote(cfg.PotionQueueRemoteName, 5)
 		if queueRemote then
 			local okQ, queueData = Util.callRemote(queueRemote)
@@ -2281,10 +2441,14 @@ do
 	-- 9. Auto Break Event Chest When It Spawns (verified Breakables_PlayerDealDamage)
 	local function getSpawnedChestIds()
 		local ids, seen = {}, {}
-		local function addId(idStr)
+		local firstPos = nil
+		local function addId(idStr, inst)
 			if idStr and idStr ~= "" and not seen[idStr] then
 				seen[idStr] = true
 				table.insert(ids, idStr)
+				if not firstPos and inst then
+					firstPos = Util.getInstancePosition(inst)
+				end
 			end
 		end
 
@@ -2326,7 +2490,7 @@ do
 		for _, tag in { "Breakable", "Breakables" } do
 			for _, inst in CollectionService:GetTagged(tag) do
 				if inst and inst.Parent and isChestBreakable(inst) then
-					addId(readBreakableId(inst))
+					addId(readBreakableId(inst), inst)
 				end
 			end
 		end
@@ -2336,12 +2500,12 @@ do
 		if breakablesFolder then
 			for _, inst in breakablesFolder:GetChildren() do
 				if isChestBreakable(inst) then
-					addId(readBreakableId(inst))
+					addId(readBreakableId(inst), inst)
 				end
 			end
 		end
 
-		return ids
+		return ids, firstPos
 	end
 
 	ChristmasRng.ChestWorker = Util.createWorker("ChristmasBreakChest", function(worker)
@@ -2355,9 +2519,16 @@ do
 		print("[ChristmasBreakChest] loaded | watching for spawned chests...")
 		local cycle = 0
 		while not State.Destroyed and worker.Running do
-			local chestIds = getSpawnedChestIds()
+			local chestIds, chestPos = getSpawnedChestIds()
 			if #chestIds > 0 then
 				cycle += 1
+				if chestPos then
+					local root = Util.getRootPart()
+					if root and (root.Position - chestPos).Magnitude > 18 then
+						Status.set("Moving to Spawned Chest (#" .. tostring(chestIds[1]) .. ")", "Break Chest & Collect Loot")
+						Util.smoothMoveTo(CFrame.new(chestPos + Vector3.new(0, 3, 5)))
+					end
+				end
 				Status.set("Breaking Spawned Chest (#" .. tostring(chestIds[1]) .. ")", "Collect Loot & Continue ChristmasRNG")
 				for _, id in chestIds do
 					Util.callRemote(damageRemote, id)
@@ -2384,6 +2555,7 @@ do
 		if State.Destroyed then
 			return false
 		end
+		ChristmasRng.moveToMachine({ "christmastree", "tree" }, "Christmas Tree")
 		local remote = Util.getRemote(cfg.RemoteName, 10)
 		if not remote then
 			return false, "Instancing_InvokeCustomFromClient missing"
@@ -2687,6 +2859,10 @@ local function destroyAll()
 		worker.Stop()
 	end
 	ChristmasRng.setVisualsDisabled(false)
+	if activeMoveTween then
+		pcall(activeMoveTween.Cancel, activeMoveTween)
+		activeMoveTween = nil
+	end
 	Status.destroy()
 	if Config.Disable3DRendering then
 		pcall(RunService.Set3dRenderingEnabled, RunService, true)
@@ -2771,6 +2947,8 @@ local api = {
 	BindFactoryPet = ChristmasRng.bindFactoryPet,
 	BuyPassItem = EventPass.buyItem,
 	ClaimFreePack = FreePack.claimOnce,
+	SmoothMoveTo = Util.smoothMoveTo,
+	MoveToMachine = ChristmasRng.moveToMachine,
 	Destroy = destroyAll,
 }
 
