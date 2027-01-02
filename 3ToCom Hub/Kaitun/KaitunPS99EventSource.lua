@@ -166,8 +166,9 @@ local Config = {
 		SellInterval = 8.0,
 		MerchantName = "ChristmasRngPetMerchant", -- verified
 		ApproachRemoteName = "Machines: Mark Approached", -- verified
-		-- Unverified sell remote/action: leave nil until confirmed via RemoteSpy
-		SellRemoteName = nil,
+		SellRemoteName = "SW_Steer", -- verified ({ [id] = { t = 3, v = tostring(UserId) } })
+		SellActionType = 3, -- verified t = 3
+		SellTargetValue = nil, -- nil = tostring(localPlayer.UserId)
 		SellActionName = nil,
 		ProtectedPetKeywords = { "huge", "titanic", "gargantuan" },
 
@@ -1588,6 +1589,53 @@ do
 		end
 	end
 
+	local function readItemAmount(itemObj)
+		if type(itemObj) == "number" then
+			return itemObj
+		end
+		if type(itemObj) ~= "table" then
+			return nil
+		end
+		local data = if type(itemObj._data) == "table" then itemObj._data else itemObj
+		local amt = tonumber(data._am or data.Amount or data.A)
+		if amt then
+			return amt
+		end
+		if type(itemObj.GetAmount) == "function" then
+			local okA, v = pcall(itemObj.GetAmount, itemObj)
+			if okA and tonumber(v) then
+				return tonumber(v)
+			end
+		end
+		return nil
+	end
+
+	local function getCurrentEventUpgradeTier(upgradeKey, orderNum)
+		local data = Util.getSaveData()
+		if type(data) ~= "table" then
+			return 0
+		end
+		for _, field in { "EventUpgrades", "ChristmasRngUpgrades", "Upgrades" } do
+			local tbl = data[field]
+			if type(tbl) == "table" then
+				local v = tbl[upgradeKey] or tbl[tostring(orderNum)] or tbl[orderNum]
+				if type(v) == "number" then
+					return v
+				end
+				-- Also check nested event sub-tables (e.g. Save.EventUpgrades.ChristmasRng[key])
+				for _, sub in tbl do
+					if type(sub) == "table" then
+						local sv = sub[upgradeKey] or sub[tostring(orderNum)] or sub[orderNum]
+						if type(sv) == "number" then
+							return sv
+						end
+					end
+				end
+			end
+		end
+		return 0
+	end
+
 	local cachedTreeNodes = nil
 	local function getTreeNodes()
 		if cachedTreeNodes then
@@ -1608,14 +1656,34 @@ do
 				end
 			end
 		end
+		-- Scan ALL nested descendants under __DIRECTORY.EventUpgrades (e.g. EventUpgrades/Event/ChristmasRng/...)
 		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
 		local upgDir = dir and dir:FindFirstChild("EventUpgrades")
 		if upgDir then
-			for _, child in upgDir:GetChildren() do
-				if child:IsA("ModuleScript") and string.find(child.Name:lower(), "christmas", 1, true) then
-					local ok, tbl = pcall(require, child)
-					if ok and type(tbl) == "table" then
-						scanUpgradeTable(tbl, nodes, {}, 0)
+			for _, child in upgDir:GetDescendants() do
+				if child:IsA("ModuleScript") then
+					local fullLower = child:GetFullName():lower()
+					if string.find(fullLower, "christmas", 1, true)
+						or string.find(fullLower, "winter", 1, true)
+						or string.find(fullLower, "rng", 1, true)
+					then
+						local ok, tbl = pcall(require, child)
+						if ok and type(tbl) == "table" then
+							local orderNum = tonumber(tbl.Order or tbl.Id or tbl.NodeId or tbl.Slot)
+							local upgKey = child.Name:match("|%s*(.+)$") or child.Name
+							local label = tostring(tbl.Name or tbl.DisplayName or upgKey)
+							if orderNum and (type(tbl.TierCosts) == "table" or type(tbl.TierPowers) == "table") then
+								nodes[orderNum] = {
+									slot = orderNum,
+									upgradeKey = upgKey,
+									label = label,
+									tierCosts = tbl.TierCosts,
+									maxTier = if type(tbl.TierPowers) == "table" then #tbl.TierPowers elseif type(tbl.TierCosts) == "table" then #tbl.TierCosts else nil,
+								}
+							else
+								scanUpgradeTable(tbl, nodes, {}, 0)
+							end
+						end
 					end
 				end
 			end
@@ -1629,7 +1697,7 @@ do
 		-- 1. Live tagged "EventUpgrade" instances (highest priority for live cost/label)
 		for _, tag in cfg.UpgradeTags do
 			for _, inst in CollectionService:GetTagged(tag) do
-				local slot = tonumber(inst:GetAttribute("NodeId") or inst:GetAttribute("Slot") or inst:GetAttribute("UpgradeId") or inst:GetAttribute("Id") or inst:GetAttribute("ID") or inst.Name:match("%d+"))
+				local slot = tonumber(inst:GetAttribute("NodeId") or inst:GetAttribute("Slot") or inst:GetAttribute("UpgradeId") or inst:GetAttribute("Order") or inst:GetAttribute("Id") or inst:GetAttribute("ID") or inst.Name:match("%d+"))
 				if slot then
 					local cost = nil
 					for _, attr in cfg.UpgradeCostAttrs do
@@ -1649,18 +1717,41 @@ do
 				end
 			end
 		end
-		-- 2. Dynamically discovered ChristmasRNG tree nodes (e.g. 6, 100, 101, 920, ...)
+		-- 2. Dynamically discovered ChristmasRNG tree & EventUpgrades nodes (with live TierCosts & maxTier checks)
 		for slot, info in getTreeNodes() do
-			if not bySlot[slot] then
-				bySlot[slot] = {
-					slot = slot,
-					cost = info.cost,
-					priority = getUpgradePriority(info.label),
-					label = info.label,
-				}
-			elseif bySlot[slot].priority == 99 and info.label ~= "" then
-				bySlot[slot].priority = getUpgradePriority(info.label)
-				bySlot[slot].label = info.label
+			local nextCost = info.cost
+			local isMaxed = false
+			if type(info.tierCosts) == "table" then
+				local curTier = getCurrentEventUpgradeTier(info.upgradeKey or info.label, slot)
+				if info.maxTier and curTier >= info.maxTier then
+					isMaxed = true
+				else
+					local nextItem = info.tierCosts[curTier + 1]
+					local parsedAmt = readItemAmount(nextItem)
+					if parsedAmt then
+						nextCost = parsedAmt
+					end
+				end
+			end
+			if not isMaxed then
+				if not bySlot[slot] then
+					bySlot[slot] = {
+						slot = slot,
+						cost = nextCost,
+						priority = getUpgradePriority(info.label),
+						label = info.label,
+					}
+				else
+					if bySlot[slot].cost == nil and nextCost ~= nil then
+						bySlot[slot].cost = nextCost
+					end
+					if bySlot[slot].priority == 99 and info.label ~= "" then
+						bySlot[slot].priority = getUpgradePriority(info.label)
+						bySlot[slot].label = info.label
+					end
+				end
+			else
+				bySlot[slot] = nil
 			end
 		end
 		-- 3. Configured/verified fallback IDs (1..6, 100, 101, 920)
@@ -2446,26 +2537,36 @@ do
 		-- Hide merchant popup visuals immediately if enabled
 		ChristmasRng.hideMachineVisuals()
 
-		-- 3. If exact sell remote is configured, invoke it with only non-protected UIDs below best pet
+		-- 3. Fire verified SW_Steer sell remote with ONLY non-protected pets below best pet
 		if cfg.SellRemoteName then
 			local sellRemote = Util.getRemote(cfg.SellRemoteName, 5)
 			if sellRemote then
-				local uidMap = {}
+				local targetVal = tostring(cfg.SellTargetValue or localPlayer.UserId)
+				local actionType = tonumber(cfg.SellActionType) or 3
+				local payload = {}
 				for _, pet in sellList do
-					uidMap[pet.uid] = pet.amount
+					if cfg.SellRemoteName == "SW_Steer" then
+						payload[pet.uid] = {
+							t = actionType,
+							v = targetVal,
+						}
+					else
+						payload[pet.uid] = pet.amount
+					end
 				end
 				local ok, res
 				if cfg.SellActionName then
-					ok, res = Util.callRemote(sellRemote, cfg.InstanceName, cfg.SellActionName, uidMap)
+					ok, res = Util.callRemote(sellRemote, cfg.InstanceName, cfg.SellActionName, payload)
 				else
-					ok, res = Util.callRemote(sellRemote, uidMap)
+					ok, res = Util.callRemote(sellRemote, payload)
 				end
-				Util.log("[ChristmasSellPets]", "sold", #sellList, "pets below", tostring(bestPetName), "| ok:", ok, "| res:", res)
+				Util.log("[ChristmasSellPets]", cfg.SellRemoteName, "sold", #sellList, "pets below", tostring(bestPetName), "| ok:", ok, "| res:", res)
 				if ok and res ~= false then
 					Status.set(
 						string.format("Sold %d pets below %s", #sellList, tostring(bestPetName)),
 						"Continue Rolling & Upgrading ChristmasRNG"
 					)
+					ChristmasRng.hideMachineVisuals()
 					return true, res
 				end
 			end
@@ -2630,8 +2731,35 @@ do
 		end
 	end)
 
-	-- 7. Auto Craft Best Dice (ChristmasRngDiceTable) & Use Best Dice / Luck Items (verified VO_Deliver)
+	-- 7. Auto Craft Best Dice (ChristmasRngDiceTable) & Auto Consume Best Dice + Roll Speed / Perk Potions (verified VO_Deliver)
 	local lastLuckItemUsedAt = {}
+
+	local function getChristmasConsumableCatalog()
+		local diceSet, perkSet = {}, {}
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local types = lib and lib:FindFirstChild("Types")
+		local xmasTypes = types and types:FindFirstChild("ChristmasRng")
+		if xmasTypes and xmasTypes:IsA("ModuleScript") then
+			local okReq, mod = pcall(require, xmasTypes)
+			if okReq and type(mod) == "table" then
+				if type(mod.DICE) == "table" then
+					for _, itemId in mod.DICE do
+						if type(itemId) == "string" then
+							diceSet[itemId:lower()] = true
+						end
+					end
+				end
+				if type(mod.PERK_POTIONS) == "table" then
+					for _, itemId in mod.PERK_POTIONS do
+						if type(itemId) == "string" then
+							perkSet[itemId:lower()] = true
+						end
+					end
+				end
+			end
+		end
+		return diceSet, perkSet
+	end
 
 	local function scoreLuckItem(idStr, tierNum)
 		local low = tostring(idStr or ""):lower()
@@ -2641,10 +2769,10 @@ do
 			score += vNum * 100
 		end
 		if string.find(low, "mega", 1, true) then
-			score += 400
+			score += 450
 		end
 		if string.find(low, "fire", 1, true) or string.find(low, "golden", 1, true) then
-			score += 250
+			score += 280
 		end
 		if string.find(low, "iii", 1, true) then
 			score += 90
@@ -2653,23 +2781,27 @@ do
 		end
 		if string.find(low, "dice", 1, true) then
 			score += 500
-		elseif string.find(low, "cocktail", 1, true) or string.find(low, "clover", 1, true) then
+		elseif string.find(low, "rollfaster", 1, true) or string.find(low, "roll speed", 1, true) or string.find(low, "speed", 1, true) then
+			score += 420
+		elseif string.find(low, "goldrainbow", 1, true) or string.find(low, "shiny", 1, true) then
+			score += 360
+		elseif string.find(low, "morecoins", 1, true) or string.find(low, "cocktail", 1, true) or string.find(low, "clover", 1, true) then
 			score += 300
 		elseif string.find(low, "lucky", 1, true) then
-			score += 200
+			score += 220
 		end
 		return score
 	end
 
-	function ChristmasRng.hasActiveDiceBuff()
+	local function isBoostActiveByKeyword(keyword)
+		local kw = tostring(keyword or ""):lower()
 		local data = Util.getSaveData()
 		if type(data) == "table" then
-			for _, field in { "ActiveBoosts", "Boosts", "ActiveDice", "DiceBoosts" } do
+			for _, field in { "ActiveBoosts", "Boosts", "ActiveDice", "DiceBoosts", "Consumables", "TimedConsumables", "Effects" } do
 				local tbl = data[field]
 				if type(tbl) == "table" then
 					for k, v in tbl do
-						local kLower = tostring(k):lower()
-						if string.find(kLower, "dice", 1, true) then
+						if string.find(tostring(k):lower(), kw, 1, true) then
 							if type(v) == "number" and v > 0 then
 								return true
 							elseif type(v) == "table" and next(v) ~= nil then
@@ -2681,6 +2813,13 @@ do
 					end
 				end
 			end
+		end
+		return false
+	end
+
+	function ChristmasRng.hasActiveDiceBuff()
+		if isBoostActiveByKeyword("dice") then
+			return true
 		end
 		for _, attr in { "ActiveDice", "DiceBoost", "LuckyDice" } do
 			local v = localPlayer:GetAttribute(attr)
@@ -2705,8 +2844,10 @@ do
 			return false
 		end
 
+		local diceSet, perkSet = getChristmasConsumableCatalog()
 		local bestDice, bestDiceScore = nil, -1
-		local luckItems = {}
+		local perkItems = {}
+		local perkSeen = {}
 
 		local buckets = { inv.Misc, inv.Consumable, inv.Dice, inv.Potion, inv.Fruit }
 		for _, bucket in buckets do
@@ -2717,17 +2858,30 @@ do
 						if amt > 0 then
 							local id = entry.id
 							local low = id:lower()
-							if string.find(low, "dice", 1, true) then
+							if diceSet[low] or string.find(low, "dice", 1, true) then
 								local sc = scoreLuckItem(id, entry.tn)
 								if sc > bestDiceScore then
 									bestDiceScore = sc
 									bestDice = id
 								end
-							elseif cfg.AutoUseLuckItems and matchesKeyword(id, cfg.LuckBuffKeywords) then
-								table.insert(luckItems, {
-									id = id,
-									score = scoreLuckItem(id, entry.tn),
-								})
+							elseif cfg.AutoUseLuckItems and (
+								perkSet[low]
+								or string.find(low, "christmasrng", 1, true)
+								or string.find(low, "rollfaster", 1, true)
+								or string.find(low, "roll speed", 1, true)
+								or string.find(low, "goldrainbow", 1, true)
+								or string.find(low, "morecoins", 1, true)
+								or string.find(low, "shiny", 1, true)
+								or matchesKeyword(id, cfg.LuckBuffKeywords)
+							) then
+								if not perkSeen[low] then
+									perkSeen[low] = true
+									table.insert(perkItems, {
+										id = id,
+										low = low,
+										score = scoreLuckItem(id, entry.tn),
+									})
+								end
 							end
 						end
 					end
@@ -2738,7 +2892,7 @@ do
 		local usedAny = false
 		local now = os.clock()
 
-		-- 1. Use best Lucky Dice via verified VO_Deliver:InvokeServer(itemId, 1) when no dice buff is active
+		-- 1. Consume best Lucky Dice via verified VO_Deliver:InvokeServer(itemId, 1) when no dice buff is active
 		if bestDice and not ChristmasRng.hasActiveDiceBuff() then
 			if now - (lastLuckItemUsedAt[bestDice] or 0) >= cfg.LuckUseCooldown then
 				local ok, res = Util.callRemote(useRemote, bestDice, 1)
@@ -2751,19 +2905,23 @@ do
 			end
 		end
 
-		-- 2. Also consume best luck-buffing item/potion via VO_Deliver:InvokeServer(itemId, 1)
-		if cfg.AutoUseLuckItems and #luckItems > 0 then
-			table.sort(luckItems, function(a, b)
+		-- 2. Consume Roll Speed (RollFaster), GoldRainbow, Shiny, MoreCoins & Luck consumables via verified VO_Deliver
+		if cfg.AutoUseLuckItems and #perkItems > 0 then
+			table.sort(perkItems, function(a, b)
 				return a.score > b.score
 			end)
-			local topLuck = luckItems[1]
-			if topLuck and now - (lastLuckItemUsedAt[topLuck.id] or 0) >= cfg.LuckUseCooldown then
-				local ok, res = Util.callRemote(useRemote, topLuck.id, 1)
-				lastLuckItemUsedAt[topLuck.id] = now
-				Util.log("[ChristmasLuck]", "VO_Deliver", topLuck.id, "x1 | ok:", ok, "| res:", res)
-				if ok and res ~= false then
-					usedAny = true
-					Status.set("Used Luck Buff (" .. tostring(topLuck.id) .. ")", "Roll ChristmasRNG with Max Luck")
+			for _, item in perkItems do
+				local onCooldown = (now - (lastLuckItemUsedAt[item.id] or 0)) < cfg.LuckUseCooldown
+				local alreadyActive = isBoostActiveByKeyword(item.low)
+				if not onCooldown and not alreadyActive then
+					local ok, res = Util.callRemote(useRemote, item.id, 1)
+					lastLuckItemUsedAt[item.id] = now
+					Util.log("[ChristmasConsumable]", "VO_Deliver", item.id, "x1 | ok:", ok, "| res:", res)
+					if ok and res ~= false then
+						usedAny = true
+						Status.set("Used " .. tostring(item.id) .. " (Buff)", "Roll ChristmasRNG with Max Speed & Luck")
+						task.wait(0.15)
+					end
 				end
 			end
 		end
@@ -2967,6 +3125,59 @@ do
 		return collected
 	end
 
+	-- Auto-interact with Winter 2026 Event Pass Quest targets:
+	-- Hidden Present, Mega Present, Green/Silver Bell, Elf (touch / ProximityPrompt / ClickDetector)
+	local lastQuestInteractAt = 0
+	local function interactPassQuestTargets()
+		if not cfg.AutoFarmPass or (os.clock() - lastQuestInteractAt) < 4.0 then
+			return false
+		end
+		lastQuestInteractAt = os.clock()
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = things and things:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		local xmasActive = active and active:FindFirstChild(cfg.InstanceName)
+		if not xmasActive then
+			return false
+		end
+
+		local questKeywords = { "hiddenpresent", "megapresent", "silverbell", "greenbell", "findelf", "elf" }
+		for _, desc in xmasActive:GetDescendants() do
+			local nLower = desc.Name:lower()
+			local matched = false
+			for _, kw in questKeywords do
+				if string.find(nLower, kw, 1, true) then
+					matched = true
+					break
+				end
+			end
+			if matched then
+				local prompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true)
+				local clickDet = desc:FindFirstChildWhichIsA("ClickDetector", true)
+				local pos = Util.getInstancePosition(desc)
+				if pos and (prompt or clickDet or desc:IsA("BasePart") or desc:IsA("Model")) then
+					local root = Util.getRootPart()
+					if root and (root.Position - pos).Magnitude > 16 and (root.Position - pos).Magnitude < 350 then
+						Status.set("Pass Quest: Moving to " .. desc.Name, "Complete Event Pass Quest")
+						Util.smoothMoveTo(CFrame.new(pos + Vector3.new(0, 3, 3)))
+					end
+					if prompt and typeof(fireproximityprompt) == "function" then
+						pcall(fireproximityprompt, prompt)
+					end
+					if clickDet and typeof(fireclickdetector) == "function" then
+						pcall(fireclickdetector, clickDet)
+					end
+					local part = if desc:IsA("BasePart") then desc else desc:FindFirstChildWhichIsA("BasePart", true)
+					if part then
+						Util.touchPart(part)
+					end
+					return true
+				end
+			end
+		end
+		return false
+	end
+
 	ChristmasRng.ChestWorker = Util.createWorker("ChristmasBreakChest", function(worker)
 		local damageRemote = Util.getRemote(cfg.ChestDealDamageRemote, 10)
 		local joinRemote = Util.getRemote(cfg.ChestJoinPetsRemote, 5)
@@ -2975,12 +3186,15 @@ do
 			worker.Running = false
 			return
 		end
-		print("[ChristmasBreakChest] loaded | farming Spawned Chests + Season Pass Station Breakables...")
+		print("[ChristmasBreakChest] loaded | farming Chests + Winter 2026 Pass Quests & Station Breakables...")
 		local cycle = 0
 		while not State.Destroyed and worker.Running do
+			-- Check interactive Pass Quest targets (Hidden Present, Mega Present, Green Bell, Elf)
+			interactPassQuestTargets()
+
 			local chestIds, chestPos, stationIds, stationPos = getEventBreakables()
 
-			-- Priority 1: Spawned Event Chests; Priority 2: Snow Globe / Station Breakables for Season Pass Quests
+			-- Priority 1: Spawned Luck/Mega Chests; Priority 2: Station Breakables (Zones 2-5) for Pass Quests
 			local targetIds = if #chestIds > 0 then chestIds else stationIds
 			local targetPos = if #chestIds > 0 then chestPos else stationPos
 			local isChest = (#chestIds > 0)
@@ -3157,149 +3371,223 @@ local EventPass = {}
 do
 	local cfg = Config.EventPass
 
-	local function isRobux(side, entry, cost)
-		local s = tostring(side or ""):lower()
-		if s == "robux" or s == "paid" or s == "premium" or s == "p" or s == "r" then
-			return true
+	-- Serialize a PS99 Item object returned by entry.Item() into the exact 4th arg expected by EventPass_Buy:
+	-- e.g. { A = 28000, S = "E", T = 1, C = "Currency", I = "ChristmasRngCoins" }
+	local function serializePassRewardItem(itemFnOrObj, tierIdx, side)
+		local itemObj = itemFnOrObj
+		if type(itemFnOrObj) == "function" then
+			local okCall, res = pcall(itemFnOrObj)
+			if not okCall or res == nil then
+				return nil
+			end
+			itemObj = res
 		end
-		if type(entry) == "table" and (entry.ProductId or entry.DevProduct or entry.Gamepass or entry.Robux or entry.Paid == true or entry.Premium == true) then
-			return true
+		if type(itemObj) ~= "table" then
+			return nil
 		end
-		if type(cost) == "table" then
-			local c = tostring(cost.C or cost.Class or ""):lower()
-			if c == "robux" or c == "product" or c == "devproduct" or c == "gamepass" or cost.ProductId or cost.DevProduct then
-				return true
+
+		local className = nil
+		if type(itemObj.ClassName) == "function" then
+			local okC, c = pcall(itemObj.ClassName, itemObj)
+			if okC and type(c) == "string" then
+				className = c
+			end
+		elseif type(itemObj.ClassName) == "string" then
+			className = itemObj.ClassName
+		elseif type(itemObj.Class) == "table" and type(itemObj.Class.Name) == "string" then
+			className = itemObj.Class.Name
+		elseif type(itemObj._class) == "string" then
+			className = itemObj._class
+		end
+
+		local data = if type(itemObj._data) == "table" then itemObj._data else itemObj
+		local itemId = data.id or data.Id or data.I
+		if not itemId and type(itemObj.GetId) == "function" then
+			local okId, v = pcall(itemObj.GetId, itemObj)
+			if okId then
+				itemId = v
 			end
 		end
-		return false
-	end
 
-	local function isSafeCost(cost, side, entry)
-		if isRobux(side, entry, cost) then
-			return false
-		end
-		if cost == nil then
-			return true
-		end
-		if type(cost) ~= "table" then
-			return tonumber(cost) == 0
-		end
-		local c = tostring(cost.C or cost.Class or ""):lower()
-		if c == "free" then
-			return true
-		end
-		return (c == "currency" or c == "") and tonumber(cost.A or cost.Amount) ~= nil
-	end
-
-	function EventPass.buyItem(passName, itemId, side, costInfo, entry)
-		if State.Destroyed or not isSafeCost(costInfo, side, entry) then
-			return false
-		end
-		local key = passName .. "::" .. tostring(itemId)
-		if Cache.ClaimedPassItems[key] then
-			return false
-		end
-		if type(costInfo) == "table" then
-			local amt = tonumber(costInfo.A or costInfo.Amount) or 0
-			local cur = ChristmasRng.getCurrency()
-			if cur ~= nil and amt > 0 and cur < amt then
-				return false
+		local amt = tonumber(data._am or data.Amount or data.A)
+		if not amt and type(itemObj.GetAmount) == "function" then
+			local okA, v = pcall(itemObj.GetAmount, itemObj)
+			if okA then
+				amt = tonumber(v)
 			end
+		end
+
+		if type(itemId) ~= "string" or itemId == "" then
+			return nil
+		end
+
+		return {
+			A = amt or 1,
+			S = side or "E",
+			T = tonumber(tierIdx) or 1,
+			C = className or "Misc",
+			I = itemId,
+		}
+	end
+
+	local function readServerPassState(serverData)
+		local stars = nil
+		local totalStars = nil
+		local claimed = {}
+		if type(serverData) ~= "table" then
+			return stars, totalStars, claimed
+		end
+
+		stars = tonumber(serverData.Stars or serverData.stars or serverData.Points or serverData.Balance)
+		totalStars = tonumber(serverData.TotalStars or serverData.LifetimeStars or serverData.EarnedStars or serverData.XP) or stars
+
+		local function markClaimed(tbl)
+			if type(tbl) ~= "table" then
+				return
+			end
+			for k, v in tbl do
+				if type(k) == "string" and (v == true or (type(v) == "number" and v > 0)) then
+					claimed[k] = true
+				elseif type(v) == "string" then
+					claimed[v] = true
+				end
+			end
+		end
+
+		for _, field in { "Claimed", "Purchased", "Bought", "Owned", "Redeemed", "Unlocked", "Items" } do
+			markClaimed(serverData[field])
+		end
+		return stars, totalStars, claimed
+	end
+
+	-- Load all entries from __DIRECTORY.EventPasses["Winter 2026"] (exact Week 2 + Refresh.Set structure)
+	local function loadDirectoryPassEntries(passName)
+		local entries, seen = {}, {}
+		local function addEntry(key, starCost, tierIdx, tierUnlockStars, rewardSpec, comingSoonFn)
+			if type(key) ~= "string" or key == "" or seen[key] then
+				return
+			end
+			if type(comingSoonFn) == "function" then
+				local okCS, isSoon = pcall(comingSoonFn)
+				if okCS and isSoon == true then
+					return
+				end
+			end
+			seen[key] = true
+			table.insert(entries, {
+				Pass = passName,
+				Key = key,
+				StarCost = tonumber(starCost) or 0,
+				Tier = tonumber(tierIdx) or 1,
+				TierUnlock = tonumber(tierUnlockStars) or 0,
+				Side = "E",
+				RewardSpec = rewardSpec,
+			})
+		end
+
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local passesDir = dir and dir:FindFirstChild("EventPasses")
+		local passFolder = passesDir and passesDir:FindFirstChild(passName)
+
+		local modules = {}
+		if passFolder then
+			if passFolder:IsA("ModuleScript") then
+				table.insert(modules, passFolder)
+			else
+				for _, child in passFolder:GetDescendants() do
+					if child:IsA("ModuleScript") then
+						table.insert(modules, child)
+					end
+				end
+			end
+		elseif passesDir then
+			for _, child in passesDir:GetDescendants() do
+				if child:IsA("ModuleScript") and string.find(child:GetFullName():lower(), passName:lower(), 1, true) then
+					table.insert(modules, child)
+				end
+			end
+		end
+
+		local function ingestPassSet(passSet)
+			if type(passSet) ~= "table" or type(passSet.Tiers) ~= "table" then
+				return
+			end
+			local tierUnlocks = if type(passSet.TierUnlock) == "table" then passSet.TierUnlock else {}
+			for tierIdx, tierList in passSet.Tiers do
+				if type(tierList) == "table" then
+					local unlockStars = tonumber(tierUnlocks[tierIdx]) or 0
+					for _, item in tierList do
+						if type(item) == "table" and type(item.Key) == "string" then
+							local rewardSpec = serializePassRewardItem(item.Item, tierIdx, "E")
+							addEntry(item.Key, item.Cost, tierIdx, unlockStars, rewardSpec, item.ComingSoon)
+						end
+					end
+				end
+			end
+		end
+
+		local nowUnix = os.time()
+		for _, mod in modules do
+			local okReq, passMod = pcall(require, mod)
+			if okReq and type(passMod) == "table" then
+				-- Prefer active Refresh.Set when os.time() >= Refresh.At (e.g. w2_sled_1_1..w2_sled_5_4 + Special items)
+				if type(passMod.Refresh) == "table" and type(passMod.Refresh.Set) == "table" then
+					if nowUnix >= (tonumber(passMod.Refresh.At) or 0) then
+						ingestPassSet(passMod.Refresh.Set)
+					end
+				end
+				-- Also include base Tiers (e.g. w2_coins10k, w2_huge, etc.)
+				ingestPassSet(passMod)
+			end
+		end
+
+		-- Seed with verified Config.EventPass.Items as fallback if directory wasn't loaded
+		for _, item in cfg.Items do
+			if item.Pass == nil or item.Pass == passName then
+				addEntry(item.Id, 0, if type(item.Cost) == "table" then item.Cost.T else 1, 0, item.Cost, nil)
+			end
+		end
+
+		-- Sort by Tier ascending, then StarCost ascending so cheaper Tier 1 items claim first
+		table.sort(entries, function(a, b)
+			if a.Tier ~= b.Tier then
+				return a.Tier < b.Tier
+			end
+			return a.StarCost < b.StarCost
+		end)
+		return entries
+	end
+
+	function EventPass.buyItem(passName, itemKey, side, rewardSpec, claimedSet)
+		if State.Destroyed then
+			return false
+		end
+		-- Strictly never buy Paid / Premium / Robux sides
+		local sLower = tostring(side or "E"):lower()
+		if sLower == "p" or sLower == "paid" or sLower == "premium" or sLower == "robux" then
+			return false
+		end
+		local cacheKey = passName .. "::" .. tostring(itemKey)
+		if Cache.ClaimedPassItems[cacheKey] or (claimedSet and claimedSet[tostring(itemKey)]) then
+			Cache.ClaimedPassItems[cacheKey] = true
+			return false
 		end
 		local remote = Util.getRemote(cfg.BuyRemoteName, 10)
 		if not remote then
 			return false
 		end
-		local resolvedSide = side or (type(costInfo) == "table" and costInfo.S) or "E"
 		local ok, res
-		if costInfo ~= nil then
-			ok, res = Util.callRemote(remote, passName, itemId, resolvedSide, costInfo)
+		if type(rewardSpec) == "table" then
+			ok, res = Util.callRemote(remote, passName, tostring(itemKey), side or "E", rewardSpec)
 		else
-			ok, res = Util.callRemote(remote, passName, itemId, resolvedSide)
+			ok, res = Util.callRemote(remote, passName, tostring(itemKey), side or "E")
 		end
+		Util.log("[EventPass]", "buy", passName, itemKey, "| ok:", ok, "| res:", res)
 		if ok and res ~= false and res ~= nil then
-			Cache.ClaimedPassItems[key] = true
+			Cache.ClaimedPassItems[cacheKey] = true
 			return true
 		end
 		return false
-	end
-
-	local function collectPassItems(passName, serverData)
-		local list, seen = {}, {}
-		local function addCandidate(id, side, cost, entry)
-			if not id or id == "" then
-				return
-			end
-			local key = tostring(id) .. "::" .. tostring(side or "E")
-			if seen[key] then
-				return
-			end
-			if not isSafeCost(cost, side, entry) then
-				return
-			end
-			seen[key] = true
-			table.insert(list, {
-				Pass = passName,
-				Id = tostring(id),
-				Side = side or (type(cost) == "table" and cost.S) or "E",
-				Cost = cost,
-				Entry = entry,
-			})
-		end
-
-		-- 1. Seed with verified items from Config.EventPass.Items
-		for _, item in cfg.Items do
-			if item.Pass == nil or item.Pass == passName then
-				addCandidate(item.Id, item.Side, item.Cost, item)
-			end
-		end
-
-		-- 2. Recursively extract items from EventPass_Get(passName) response & __DIRECTORY.EventPasses
-		local function scanTable(tbl, depth)
-			if type(tbl) ~= "table" or depth > 5 then
-				return
-			end
-			for k, v in tbl do
-				if type(v) == "table" then
-					local id = v.Id or v.id or v.ItemId or (type(k) == "string" and (v.Cost or v.Price or v.Side or v.S) and k)
-					local cost = v.Cost or v.Price
-					local side = v.Side or v.S or (type(cost) == "table" and cost.S) or "E"
-					if id and (cost ~= nil or v.Free == true or v.IsFree == true) then
-						-- Normalize cost table if it's a currency amount
-						if type(cost) == "number" and cost > 0 then
-							cost = { A = cost, S = side, T = 1, C = "Currency", I = "ChristmasRngCoins" }
-						end
-						addCandidate(id, side, cost, v)
-					end
-					scanTable(v, depth + 1)
-				end
-			end
-		end
-
-		if type(serverData) == "table" then
-			scanTable(serverData, 1)
-		end
-
-		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
-		local passesDir = dir and dir:FindFirstChild("EventPasses")
-		if passesDir then
-			for _, mod in passesDir:GetDescendants() do
-				if mod:IsA("ModuleScript") and string.find(mod.Name:lower(), passName:lower(), 1, true) then
-					local okReq, passMod = pcall(require, mod)
-					if okReq and type(passMod) == "table" then
-						scanTable(passMod, 1)
-					end
-				end
-			end
-		end
-
-		-- Sort cheaper / free items first so sequential Event Pass nodes unlock in order
-		table.sort(list, function(a, b)
-			local ca = if type(a.Cost) == "table" then (tonumber(a.Cost.A or a.Cost.Amount) or 0) else (tonumber(a.Cost) or 0)
-			local cb = if type(b.Cost) == "table" then (tonumber(b.Cost.A or b.Cost.Amount) or 0) else (tonumber(b.Cost) or 0)
-			return ca < cb
-		end)
-		return list
 	end
 
 	EventPass.Worker = Util.createWorker("EventPass", function(worker)
@@ -3309,7 +3597,7 @@ do
 			worker.Running = false
 			return
 		end
-		print("[EventPass] loaded | toggle:", cfg.ToggleKey.Name, "| auto-claiming free & currency rewards (no Robux)")
+		print("[EventPass] loaded | toggle:", cfg.ToggleKey.Name, "| auto-claiming Winter 2026 Event Pass rewards (Stars, no Robux)")
 		while not State.Destroyed and worker.Running do
 			for _, passName in cfg.PassNames do
 				local serverData = nil
@@ -3319,15 +3607,30 @@ do
 						serverData = resGet
 					end
 				end
-				local candidates = collectPassItems(passName, serverData)
-				for _, item in candidates do
+
+				local stars, totalStars, claimedSet = readServerPassState(serverData)
+				local entries = loadDirectoryPassEntries(passName)
+
+				for _, entry in entries do
 					if State.Destroyed or not worker.Running then
 						break
 					end
-					if EventPass.buyItem(passName, item.Id, item.Side, item.Cost, item.Entry) then
-						Status.set("Claimed Event Pass (" .. tostring(item.Id) .. ")", "Continue ChristmasRNG & Season Pass")
-						if cfg.BuyDelay > 0 then
-							task.wait(cfg.BuyDelay)
+					local alreadyClaimed = claimedSet[entry.Key] or Cache.ClaimedPassItems[passName .. "::" .. entry.Key]
+					local tierUnlocked = (totalStars == nil) or (totalStars >= entry.TierUnlock)
+					local canAffordStars = (stars == nil) or (entry.StarCost <= 0) or (stars >= entry.StarCost)
+
+					if not alreadyClaimed and tierUnlocked and canAffordStars then
+						if EventPass.buyItem(passName, entry.Key, entry.Side, entry.RewardSpec, claimedSet) then
+							if stars ~= nil and entry.StarCost > 0 then
+								stars -= entry.StarCost
+							end
+							Status.set(
+								string.format("Claimed Event Pass: %s (Tier %d)", entry.Key, entry.Tier),
+								"Continue Farming Pass Quests & ChristmasRNG"
+							)
+							if cfg.BuyDelay > 0 then
+								task.wait(cfg.BuyDelay)
+							end
 						end
 					end
 				end
