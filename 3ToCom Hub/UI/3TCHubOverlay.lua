@@ -30,6 +30,12 @@ local Config = {
 		FpsSampleInterval = 0.5,
 		DisplayOrder = 999999,
 	},
+	Movement = {
+		SmoothMove = true, -- slowly glide (tween-tele) to farm / crafting instead of instant snap
+		MoveSpeed = 65, -- studs per second (lower = slower glide)
+		MaxMoveDuration = 4.0,
+		MinMoveDuration = 0.25,
+	},
 	Currency = {
 		Tags = { "Currency" },
 		ValueAttrs = { "Amount", "Value", "Coins", "Money", "Balance", "Currency" },
@@ -489,16 +495,75 @@ function Util.getInstancePosition(inst)
 	return nil
 end
 
-function Util.safeTeleport(targetCFrame)
+local activeMoveTween = nil
+
+function Util.safeTeleport(targetCFrame, instant)
 	local root = Util.getRootPart()
 	if not root or typeof(targetCFrame) ~= "CFrame" then
 		return false
 	end
-	return pcall(function()
+
+	if activeMoveTween then
+		pcall(activeMoveTween.Cancel, activeMoveTween)
+		activeMoveTween = nil
+	end
+
+	local mCfg = Config.Movement
+	local dist = (root.Position - targetCFrame.Position).Magnitude
+	if instant or not mCfg or not mCfg.SmoothMove or dist <= 4 then
+		return pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = targetCFrame
+		end)
+	end
+
+	local speed = math.max(10, tonumber(mCfg.MoveSpeed) or 65)
+	local duration = math.clamp(dist / speed, tonumber(mCfg.MinMoveDuration) or 0.25, tonumber(mCfg.MaxMoveDuration) or 4.0)
+
+	local lp = Players.LocalPlayer
+	local char = lp and lp.Character
+	local restoredParts = {}
+	if char then
+		for _, desc in char:GetDescendants() do
+			if desc:IsA("BasePart") and desc.CanCollide then
+				restoredParts[desc] = true
+				pcall(function() desc.CanCollide = false end)
+			end
+		end
+	end
+
+	pcall(function()
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
-		root.CFrame = targetCFrame
 	end)
+
+	local tw = TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCFrame })
+	activeMoveTween = tw
+	tw:Play()
+
+	local finished = false
+	tw.Completed:Connect(function()
+		finished = true
+	end)
+	local deadline = os.clock() + duration + 0.2
+	while not finished and not State.Destroyed and activeMoveTween == tw and os.clock() < deadline do
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+		task.wait(0.05)
+	end
+
+	if activeMoveTween == tw then
+		activeMoveTween = nil
+	end
+	for part in restoredParts do
+		if part and part.Parent then
+			pcall(function() part.CanCollide = true end)
+		end
+	end
+	return not State.Destroyed
 end
 
 function Util.fireTouch(root, part)
