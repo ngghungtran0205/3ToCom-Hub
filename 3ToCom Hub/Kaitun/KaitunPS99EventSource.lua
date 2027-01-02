@@ -173,6 +173,18 @@ local Config = {
 
 		-- Disable Crafting & Selling Machine Popup Visuals / Particles
 		DisableCraftingSellVisuals = true,
+		DisablePopups = true, -- instantly suppresses "Oops!", "Message", "Prompt", "Unlock ... in Upgrades!", etc.
+		PopupGuiKeywords = {
+			"message",
+			"prompt",
+			"popup",
+			"alert",
+			"dialog",
+			"modal",
+			"error",
+			"notice",
+			"oops",
+		},
 		MachineVisualKeywords = {
 			"merchant",
 			"petmerchant",
@@ -2170,6 +2182,135 @@ do
 		end
 	end
 
+	-- Instantly suppress all PS99 modal popups ("Oops!", "Unlock ... in Upgrades!", Message, Prompt, Alert, etc.)
+	local function dismissPopupGui(gui)
+		if State.Destroyed or not cfg.DisablePopups or not gui or isOwnHubGui(gui) then
+			return false
+		end
+		local isNamedPopup = matchesKeyword(gui.Name, cfg.PopupGuiKeywords)
+		local hasOopsText = false
+		local okBtn = nil
+
+		for _, desc in gui:GetDescendants() do
+			if desc:IsA("TextLabel") then
+				local t = (desc.Text or ""):lower()
+				if string.find(t, "oops!", 1, true)
+					or string.find(t, "in upgrades!", 1, true)
+					or string.find(t, "unlock rng", 1, true)
+					or string.find(t, "not enough", 1, true)
+				then
+					hasOopsText = true
+				end
+			elseif desc:IsA("GuiButton") then
+				local bText = desc.Name:lower()
+				if desc:IsA("TextButton") then
+					bText ..= " " .. (desc.Text or ""):lower()
+				end
+				for _, ch in desc:GetChildren() do
+					if ch:IsA("TextLabel") then
+						bText ..= " " .. (ch.Text or ""):lower()
+					end
+				end
+				if bText == "ok!" or bText == "ok" or string.find(bText, "ok!", 1, true) or string.find(bText, "close", 1, true) then
+					okBtn = desc
+				end
+			end
+		end
+
+		if not isNamedPopup and not hasOopsText then
+			return false
+		end
+
+		-- Click Ok!/Close silently to clear PS99's internal modal state, then force-hide the GUI
+		if okBtn then
+			pcall(Util.clickGuiButton, okBtn)
+		end
+		if gui:IsA("ScreenGui") then
+			pcall(function()
+				gui.Enabled = false
+			end)
+		elseif gui:IsA("GuiObject") then
+			pcall(function()
+				gui.Visible = false
+			end)
+		end
+		return true
+	end
+
+	local popupHooked = {}
+	local function watchPopupGui(gui)
+		if not gui or isOwnHubGui(gui) or popupHooked[gui] then
+			return
+		end
+		local isPopupCandidate = matchesKeyword(gui.Name, cfg.PopupGuiKeywords)
+			or matchesKeyword(gui.Name, cfg.MachineVisualKeywords)
+		if not isPopupCandidate then
+			return
+		end
+		popupHooked[gui] = true
+
+		if gui:IsA("ScreenGui") then
+			dismissPopupGui(gui)
+			table.insert(State.Conns, gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+				if gui.Enabled and cfg.DisablePopups then
+					dismissPopupGui(gui)
+				end
+			end))
+			for _, child in gui:GetChildren() do
+				if child:IsA("GuiObject") then
+					table.insert(State.Conns, child:GetPropertyChangedSignal("Visible"):Connect(function()
+						if child.Visible and cfg.DisablePopups then
+							dismissPopupGui(gui)
+						end
+					end))
+				end
+			end
+		elseif gui:IsA("GuiObject") then
+			dismissPopupGui(gui)
+			table.insert(State.Conns, gui:GetPropertyChangedSignal("Visible"):Connect(function()
+				if gui.Visible and cfg.DisablePopups then
+					dismissPopupGui(gui)
+				end
+			end))
+		end
+	end
+
+	function ChristmasRng.startPopupSuppressor()
+		if State.Destroyed or not cfg.DisablePopups then
+			return
+		end
+		local playerGui = localPlayer:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return
+		end
+		for _, child in playerGui:GetChildren() do
+			watchPopupGui(child)
+			dismissPopupGui(child)
+		end
+		table.insert(State.Conns, playerGui.ChildAdded:Connect(function(child)
+			if State.Destroyed or not cfg.DisablePopups then
+				return
+			end
+			watchPopupGui(child)
+			task.defer(dismissPopupGui, child)
+		end))
+		table.insert(State.Conns, playerGui.DescendantAdded:Connect(function(desc)
+			if State.Destroyed or not cfg.DisablePopups or isOwnHubGui(desc) then
+				return
+			end
+			if desc:IsA("TextLabel") then
+				local t = (desc.Text or ""):lower()
+				if string.find(t, "oops!", 1, true) or string.find(t, "in upgrades!", 1, true) then
+					local sg = desc:FindFirstAncestorOfClass("ScreenGui")
+					if sg then
+						watchPopupGui(sg)
+						dismissPopupGui(sg)
+					end
+				end
+			end
+		end))
+	end
+
 	local function clickMerchantSellButton(sellList)
 		local playerGui = localPlayer:FindFirstChild("PlayerGui")
 		if not playerGui then
@@ -3286,8 +3427,11 @@ local function destroyAll()
 	end
 end
 
--- Orchestrate: 1) Select Starter Pet (non-blocking) -> 2) Fast-Join ChristmasRNG -> 3) Start Event Workers
+-- Orchestrate: 0) Suppress Popups -> 1) Select Starter Pet -> 2) Fast-Join ChristmasRNG -> 3) Start Event Workers
 task.spawn(function()
+	if Config.ChristmasRng.DisablePopups then
+		ChristmasRng.startPopupSuppressor()
+	end
 	if Config.StarterPet.Enabled then
 		task.spawn(function()
 			StarterPet.pick(Config.StarterPet.PetName)
