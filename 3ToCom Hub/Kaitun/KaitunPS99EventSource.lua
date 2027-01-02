@@ -80,7 +80,7 @@ local Config = {
 		UpgradeActionName = "EW_Allocate", -- verified
 		UpgradeTags = { "EventUpgrade" }, -- verified
 		UpgradeCostAttrs = { "Cost", "Price", "UpgradeCost", "Coins" },
-		UpgradeIds = { 1, 2, 3, 4, 5, 6 },
+		UpgradeIds = { 1, 2, 3, 4, 5, 6, 100, 101, 920 },
 		UpgradePriority = {
 			{ "roll speed", "rollspeed", "speed" }, -- 1. Roll Speed
 			{ "auto roll", "autoroll" }, -- 2. Auto Roll
@@ -89,9 +89,9 @@ local Config = {
 			{ "potion" }, -- 5. Potion
 			{ "jingle bell", "jinglebell", "jingle" }, -- 6. Jingle Bell
 		},
-		UpgradeInterval = 1.5,
-		UpgradeDelay = 0.2,
-		MaxBuyAllPerPass = 10,
+		UpgradeInterval = 1.2,
+		UpgradeDelay = 0.15,
+		MaxBuyAllPerPass = 25,
 
 		-- Auto Open Zone in ChristmasRNG (verified InstanceZones_RequestPurchase)
 		AutoZone = true,
@@ -1389,13 +1389,81 @@ do
 		return table.concat(parts, " ")
 	end
 
+	local function scanUpgradeTable(tbl, outMap, visited, depth)
+		if type(tbl) ~= "table" or visited[tbl] or depth > 4 then
+			return
+		end
+		visited[tbl] = true
+		for k, v in tbl do
+			if type(v) == "table" then
+				local id = (type(k) == "number" and k >= 1 and math.floor(k) == k and k)
+					or tonumber(v.Id or v.ID or v.NodeId or v.UpgradeId or v.Slot)
+				local labelParts = {}
+				for _, field in { "DisplayName", "Title", "Name", "UpgradeName", "Desc", "Description", "Key", "Stat" } do
+					if type(v[field]) == "string" and v[field] ~= "" then
+						table.insert(labelParts, v[field])
+					end
+				end
+				if id and (#labelParts > 0 or v.Cost ~= nil or v.Costs ~= nil or v.Price ~= nil or v.MaxLevel ~= nil or v.Max ~= nil) then
+					local costVal = Util.parseNumber(v.Cost or v.Price or v.BaseCost)
+					local label = table.concat(labelParts, " ")
+					if not outMap[id] or (#label > #(outMap[id].label or "")) then
+						outMap[id] = {
+							slot = id,
+							cost = costVal or (outMap[id] and outMap[id].cost),
+							label = if label ~= "" then label else (outMap[id] and outMap[id].label) or tostring(id),
+						}
+					end
+				else
+					scanUpgradeTable(v, outMap, visited, depth + 1)
+				end
+			end
+		end
+	end
+
+	local cachedTreeNodes = nil
+	local function getTreeNodes()
+		if cachedTreeNodes then
+			return cachedTreeNodes
+		end
+		local nodes = {}
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local types = lib and lib:FindFirstChild("Types")
+		local util = lib and lib:FindFirstChild("Util")
+		for _, mod in {
+			types and types:FindFirstChild("ChristmasRng"),
+			util and util:FindFirstChild("ChristmasRngTree"),
+		} do
+			if mod and mod:IsA("ModuleScript") then
+				local ok, tbl = pcall(require, mod)
+				if ok and type(tbl) == "table" then
+					scanUpgradeTable(tbl, nodes, {}, 0)
+				end
+			end
+		end
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local upgDir = dir and dir:FindFirstChild("EventUpgrades")
+		if upgDir then
+			for _, child in upgDir:GetChildren() do
+				if child:IsA("ModuleScript") and string.find(child.Name:lower(), "christmas", 1, true) then
+					local ok, tbl = pcall(require, child)
+					if ok and type(tbl) == "table" then
+						scanUpgradeTable(tbl, nodes, {}, 0)
+					end
+				end
+			end
+		end
+		cachedTreeNodes = nodes
+		return nodes
+	end
+
 	local function getUpgradeTargets()
-		local list, seen = {}, {}
+		local bySlot = {}
+		-- 1. Live tagged "EventUpgrade" instances (highest priority for live cost/label)
 		for _, tag in cfg.UpgradeTags do
 			for _, inst in CollectionService:GetTagged(tag) do
-				local slot = tonumber(inst:GetAttribute("Slot") or inst:GetAttribute("UpgradeId") or inst:GetAttribute("Id") or inst.Name:match("%d+"))
-				if slot and not seen[slot] then
-					seen[slot] = true
+				local slot = tonumber(inst:GetAttribute("NodeId") or inst:GetAttribute("Slot") or inst:GetAttribute("UpgradeId") or inst:GetAttribute("Id") or inst:GetAttribute("ID") or inst.Name:match("%d+"))
+				if slot then
 					local cost = nil
 					for _, attr in cfg.UpgradeCostAttrs do
 						local v = Util.parseNumber(inst:GetAttribute(attr))
@@ -1405,25 +1473,44 @@ do
 						end
 					end
 					local label = readUpgradeLabel(inst)
-					table.insert(list, {
+					bySlot[slot] = {
 						slot = slot,
 						cost = cost,
 						priority = getUpgradePriority(label),
 						label = label,
-					})
+					}
 				end
 			end
 		end
+		-- 2. Dynamically discovered ChristmasRNG tree nodes (e.g. 6, 100, 101, 920, ...)
+		for slot, info in getTreeNodes() do
+			if not bySlot[slot] then
+				bySlot[slot] = {
+					slot = slot,
+					cost = info.cost,
+					priority = getUpgradePriority(info.label),
+					label = info.label,
+				}
+			elseif bySlot[slot].priority == 99 and info.label ~= "" then
+				bySlot[slot].priority = getUpgradePriority(info.label)
+				bySlot[slot].label = info.label
+			end
+		end
+		-- 3. Configured/verified fallback IDs (1..6, 100, 101, 920)
 		for _, id in cfg.UpgradeIds do
-			if not seen[id] then
-				seen[id] = true
-				table.insert(list, {
+			if not bySlot[id] then
+				bySlot[id] = {
 					slot = id,
 					cost = nil,
 					priority = 99,
 					label = tostring(id),
-				})
+				}
 			end
+		end
+
+		local list = {}
+		for _, entry in bySlot do
+			table.insert(list, entry)
 		end
 		table.sort(list, function(a, b)
 			if a.priority ~= b.priority then
@@ -1464,25 +1551,54 @@ do
 			return
 		end
 		print("[ChristmasUpgrade] loaded | toggle:", cfg.UpgradeToggleKey.Name)
+		local nodeCooldowns = {}
+		local lastCurrency = -1
+
 		while not State.Destroyed and worker.Running do
+			local cur = ChristmasRng.getCurrency()
+			-- Whenever currency increases, clear cooldowns so newly affordable nodes buy immediately
+			if cur ~= nil and cur > lastCurrency then
+				table.clear(nodeCooldowns)
+				lastCurrency = cur
+			end
+
 			local targets = getUpgradeTargets()
 			local bought = 0
+			local now = os.clock()
+
 			for i, entry in targets do
 				if State.Destroyed or not worker.Running or bought >= cfg.MaxBuyAllPerPass then
 					break
 				end
+				-- Skip if known cost exceeds current currency
+				local liveCur = ChristmasRng.getCurrency()
+				if entry.cost and liveCur ~= nil and liveCur < entry.cost then
+					continue
+				end
+				-- Skip temporarily rejected/maxed nodes until cooldown expires or currency rises
+				if nodeCooldowns[entry.slot] and now < nodeCooldowns[entry.slot] then
+					continue
+				end
+
 				local nextEntry = targets[i + 1]
-				local nextText = if nextEntry then string.format("Upgrade #%d (slot %d)", nextEntry.priority, nextEntry.slot) else "Continue Rolling & Farming"
+				local nextText = if nextEntry then string.format("Upgrade #%d (node %d)", nextEntry.priority, nextEntry.slot) else "Continue Rolling & Farming"
+				local succeededThisNode = false
+
 				while not State.Destroyed and worker.Running and bought < cfg.MaxBuyAllPerPass do
 					local ok, res = ChristmasRng.upgradeOnce(entry.slot, entry.cost)
 					if ok and res ~= false and res ~= nil then
-						Status.set(string.format("Upgrading Priority #%d (slot %d)", entry.priority, entry.slot), nextText)
-					end
-					bought += 1
-					if cfg.UpgradeDelay > 0 then
-						task.wait(cfg.UpgradeDelay)
-					end
-					if not ok or res == false or res == nil then
+						succeededThisNode = true
+						bought += 1
+						-- Unlocking/upgrading a node may unlock child nodes in the tree
+						table.clear(nodeCooldowns)
+						Status.set(string.format("Upgrading Priority #%d (node %d)", entry.priority, entry.slot), nextText)
+						if cfg.UpgradeDelay > 0 then
+							task.wait(cfg.UpgradeDelay)
+						end
+					else
+						if not succeededThisNode then
+							nodeCooldowns[entry.slot] = os.clock() + 10.0
+						end
 						break
 					end
 				end
@@ -1491,10 +1607,149 @@ do
 		end
 	end)
 
-	-- 3. Auto Open Zone in ChristmasRNG (InstanceZones_RequestPurchase)
-	function ChristmasRng.buyZoneOnce(zoneIndex, price)
+	-- 3. Auto Open Zone in ChristmasRNG (InstanceZones_RequestPurchase — dynamic discovery + instant unlock when enough currency)
+	local function getSaveUnlockedInstanceZones()
+		local data = Util.getSaveData()
+		if type(data) ~= "table" then
+			return nil
+		end
+		for _, field in { "InstanceZones", "UnlockedInstanceZones", "ChristmasRngZones" } do
+			local tbl = data[field]
+			if type(tbl) == "table" then
+				local instTbl = tbl[cfg.InstanceName]
+				return if type(instTbl) == "table" then instTbl else tbl
+			end
+		end
+		return nil
+	end
+
+	local function isChristmasZoneUnlocked(zoneIndex)
 		local key = cfg.InstanceName .. "::" .. tostring(zoneIndex)
 		if Cache.PurchasedZones[key] then
+			return true
+		end
+		local saved = getSaveUnlockedInstanceZones()
+		if type(saved) == "table" then
+			if saved[zoneIndex] == true or saved[tostring(zoneIndex)] == true then
+				Cache.PurchasedZones[key] = true
+				return true
+			end
+		end
+		return false
+	end
+
+	local function readZoneCostFromInstance(inst)
+		for _, attr in { "Cost", "Price", "ZoneCost", "RequiredCoins", "Coins", "Amount" } do
+			local v = Util.parseNumber(inst:GetAttribute(attr))
+			if v and v > 0 then
+				return v
+			end
+		end
+		for _, desc in inst:GetDescendants() do
+			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+				local txt = desc.Text
+				if txt ~= "" and not string.find(txt:lower(), "robux", 1, true) and not string.find(txt:lower(), "r$", 1, true) then
+					local v = Util.parseNumber(txt)
+					if v and v >= 100 then
+						return v
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	local function getChristmasZoneCandidates()
+		local byIndex = {}
+
+		local function registerZone(idx, cost)
+			idx = tonumber(idx)
+			if not idx or idx < 2 then
+				return
+			end
+			idx = math.floor(idx)
+			local parsedCost = if cost ~= nil then tonumber(cost) else nil
+			local prev = byIndex[idx]
+			if not prev then
+				byIndex[idx] = { Index = idx, Cost = parsedCost }
+			elseif prev.Cost == nil and parsedCost ~= nil then
+				prev.Cost = parsedCost
+			end
+		end
+
+		-- 1. Active ChristmasRNG workspace "Zone"-tagged instances and zone gates
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = (things and things:FindFirstChild("__INSTANCE_CONTAINER")) or workspace:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		local xmasActive = active and active:FindFirstChild(cfg.InstanceName)
+		if xmasActive then
+			for _, inst in CollectionService:GetTagged("Zone") do
+				if inst and inst.Parent and inst:IsDescendantOf(xmasActive) then
+					local idx = inst:GetAttribute("ZoneNumber") or inst:GetAttribute("Zone") or inst:GetAttribute("Index") or inst:GetAttribute("Order") or inst.Name:match("%d+")
+					registerZone(idx, readZoneCostFromInstance(inst))
+				end
+			end
+			for _, desc in xmasActive:GetDescendants() do
+				local nLower = desc.Name:lower()
+				if string.find(nLower, "zone", 1, true) or string.find(nLower, "gate", 1, true) or string.find(nLower, "door", 1, true) or string.find(nLower, "buy", 1, true) then
+					local idx = desc:GetAttribute("ZoneNumber") or desc:GetAttribute("Zone") or desc:GetAttribute("Index") or desc.Name:match("%d+")
+					local cost = readZoneCostFromInstance(desc)
+					if idx and cost then
+						registerZone(idx, cost)
+					end
+				end
+			end
+		end
+
+		-- 2. ReplicatedStorage ChristmasRng config / __DIRECTORY.InstanceZones if present
+		local dir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+		local instZonesDir = dir and dir:FindFirstChild("InstanceZones")
+		if instZonesDir then
+			for _, child in instZonesDir:GetChildren() do
+				if child:IsA("ModuleScript") and string.find(child.Name:lower(), "christmas", 1, true) then
+					local okReq, tbl = pcall(require, child)
+					if okReq and type(tbl) == "table" then
+						for k, v in tbl do
+							if type(v) == "table" then
+								local idx = tonumber(v.ZoneNumber or v.Index or v.Zone or k)
+								local cost = Util.parseNumber(v.Cost or v.Price or v.Coins)
+								if idx and cost then
+									registerZone(idx, cost)
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		-- 3. Configured/verified InstanceZones (e.g. { Index = 2, Cost = 45000 })
+		for _, entry in cfg.InstanceZones do
+			registerZone(entry.Index, entry.Cost)
+		end
+
+		local list = {}
+		for _, entry in byIndex do
+			if not isChristmasZoneUnlocked(entry.Index) then
+				table.insert(list, entry)
+			end
+		end
+		table.sort(list, function(a, b)
+			if a.Index ~= b.Index then
+				return a.Index < b.Index
+			end
+			return (a.Cost or math.huge) < (b.Cost or math.huge)
+		end)
+		return list
+	end
+
+	function ChristmasRng.buyZoneOnce(zoneIndex, price)
+		local idx = tonumber(zoneIndex)
+		if not idx then
+			return false, "invalid zoneIndex"
+		end
+		local key = cfg.InstanceName .. "::" .. tostring(idx)
+		if isChristmasZoneUnlocked(idx) then
 			return false, "already unlocked"
 		end
 		local cur = ChristmasRng.getCurrency()
@@ -1505,13 +1760,23 @@ do
 		if not remote then
 			return false, "InstanceZones_RequestPurchase missing"
 		end
-		local ok, res = Util.callRemote(remote, cfg.InstanceName, zoneIndex, price)
-		Util.log("[ChristmasZone]", "zone", zoneIndex, "cost", price, "| ok:", ok, "| res:", res)
-		if ok and res == true then
-			Cache.PurchasedZones[key] = true
-			Status.set("Unlocked ChristmasRNG Zone " .. tostring(zoneIndex), "Continue Rolling & Upgrading")
+		local ok, res, errMsg
+		if price ~= nil then
+			ok, res, errMsg = Util.callRemote(remote, cfg.InstanceName, idx, price)
+		else
+			ok, res, errMsg = Util.callRemote(remote, cfg.InstanceName, idx)
 		end
-		return ok, res
+		Util.log("[ChristmasZone]", "zone", idx, "cost", price, "| currency:", cur, "| ok:", ok, "| res:", res, "| err:", errMsg)
+		if ok and res ~= false and res ~= nil then
+			Cache.PurchasedZones[key] = true
+			Status.set("Unlocked ChristmasRNG Zone " .. tostring(idx), "Continue Rolling & Upgrading")
+			return true, res
+		end
+		local errLower = tostring(errMsg or res or ""):lower()
+		if string.find(errLower, "already", 1, true) or string.find(errLower, "owned", 1, true) or string.find(errLower, "unlocked", 1, true) then
+			Cache.PurchasedZones[key] = true
+		end
+		return false, res
 	end
 
 	ChristmasRng.ZoneWorker = Util.createWorker("ChristmasZone", function(worker)
@@ -1521,14 +1786,38 @@ do
 			return
 		end
 		print("[ChristmasZone] loaded | toggle:", cfg.ZoneToggleKey.Name)
+		local zoneCooldowns = {}
+		local lastCurrency = -1
+
 		while not State.Destroyed and worker.Running do
-			for _, entry in cfg.InstanceZones do
+			local cur = ChristmasRng.getCurrency()
+			-- Whenever currency rises, clear cooldowns so newly affordable zones unlock immediately
+			if cur ~= nil and cur > lastCurrency then
+				table.clear(zoneCooldowns)
+				lastCurrency = cur
+			end
+
+			local now = os.clock()
+			for _, entry in getChristmasZoneCandidates() do
 				if State.Destroyed or not worker.Running then
 					break
 				end
-				ChristmasRng.buyZoneOnce(entry.Index, entry.Cost)
+				if zoneCooldowns[entry.Index] and now < zoneCooldowns[entry.Index] then
+					continue
+				end
+				local liveCur = ChristmasRng.getCurrency()
+				if liveCur ~= nil and entry.Cost and liveCur < entry.Cost then
+					continue
+				end
+				local ok = ChristmasRng.buyZoneOnce(entry.Index, entry.Cost)
+				if ok then
+					table.clear(zoneCooldowns)
+					task.wait(0.25)
+				else
+					zoneCooldowns[entry.Index] = os.clock() + 8.0
+				end
 			end
-			task.wait(cfg.ZoneInterval)
+			task.wait(math.min(1.5, tonumber(cfg.ZoneInterval) or 1.5))
 		end
 	end)
 
