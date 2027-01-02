@@ -34,6 +34,7 @@ local Config = {
 	LockFps = true,
 	TargetFps = 60,
 	AutoBoostFPS = true,
+	CleanMap = true, -- safely deletes unnecessary decorative map props & cosmetic VFX (keeps floors, chests, portals, machines, trees)
 	HideOtherPlayers = true, -- hides other players' characters/effects for higher FPS
 	HidePets = true, -- hides 3D pet models in __THINGS.Pets (huge FPS boost, remotes still work)
 	HideOrbsAndLoot = true, -- hides 3D orb/lootbag visuals in __THINGS.Orbs & Lootbags (remotes still collect)
@@ -1433,8 +1434,184 @@ local function boostFps()
 	end)
 end
 
+local function optDestroy(inst)
+	if inst and inst.Parent then
+		inst:Destroy()
+	end
+end
+
+local MAP_PROTECTED_KEYWORDS = {
+	"floor", "ground", "baseplate", "platform", "bridge", "path", "road", "stair", "ramp",
+	"spawn", "gate", "zone", "portal", "teleport", "door", "chest", "egg", "breakable",
+	"orb", "lootbag", "pet", "machine", "merchant", "dice", "potion", "craft", "factory",
+	"peppermint", "present", "christmastree", "xmastree", "christmas_tree", "decorate",
+	"quest", "bell", "elf", "sled", "upgrade", "shop", "vending", "booth", "stand",
+	"hitbox", "trigger", "bound", "barrier", "3tchub",
+}
+
+local MAP_DECOR_KEYWORDS = {
+	"bush", "grass", "foliage", "flower", "leaf", "leaves", "rock", "boulder", "cliff",
+	"mountain", "fence", "lamp", "lantern", "streetlight", "bench", "snowflake", "icicle",
+	"snowman", "banner", "balloon", "confetti", "firework", "scenery", "decor", "decoration",
+	"prop", "background", "skybox", "cloud", "waterfall", "fountain", "statue", "chimney",
+	"shrub", "hedge", "pebble", "pine", "spruce",
+}
+
+local function hasAnyKeyword(lowerStr, list)
+	for _, kw in list do
+		if string.find(lowerStr, kw, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isSafeToDeleteMapProp(inst)
+	if not inst or not inst.Parent then
+		return false
+	end
+	if inst:IsA("Terrain") or inst:IsA("Camera") then
+		return false
+	end
+	-- Never delete any player's character or anything inside it
+	for _, plr in Players:GetPlayers() do
+		if plr.Character and (inst == plr.Character or inst:IsDescendantOf(plr.Character)) then
+			return false
+		end
+	end
+	local lowerName = inst.Name:lower()
+	if hasAnyKeyword(lowerName, MAP_PROTECTED_KEYWORDS) then
+		return false
+	end
+	-- Check ancestor names up to workspace so we never delete parts of portals/machines/chests/floors
+	local cur = inst.Parent
+	while cur and cur ~= workspace and cur ~= game do
+		local cLower = cur.Name:lower()
+		if cLower == "breakables" or cLower == "pets" or cLower == "orbs" or cLower == "lootbags"
+			or cLower == "eggs" or cLower == "customeggs" or cLower == "instances"
+			or hasAnyKeyword(cLower, MAP_PROTECTED_KEYWORDS)
+		then
+			return false
+		end
+		cur = cur.Parent
+	end
+	-- Never delete large collidable floor/walkable surfaces
+	if inst:IsA("BasePart") and inst.CanCollide and (inst.Size.X >= 20 or inst.Size.Z >= 20) then
+		return false
+	end
+	-- Never delete anything interactive or holding a Humanoid/Seat
+	if inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+		or inst:FindFirstChildWhichIsA("ClickDetector", true)
+		or inst:FindFirstChildWhichIsA("TouchTransmitter", true)
+		or inst:FindFirstChildWhichIsA("Humanoid", true)
+		or inst:FindFirstChildWhichIsA("Seat", true)
+		or inst:FindFirstChildWhichIsA("VehicleSeat", true)
+	then
+		return false
+	end
+	return true
+end
+
+local function cleanMapRoot(root)
+	if State.Destroyed or not root or not root.Parent then
+		return 0
+	end
+	local toDelete = {}
+	local descs = root:GetDescendants()
+	for i, inst in descs do
+		if State.Destroyed or not root.Parent then
+			return 0
+		end
+		if inst and inst.Parent then
+			if inst:IsA("SurfaceAppearance") or inst:IsA("Clouds")
+				or inst:IsA("Fire") or inst:IsA("Smoke") or inst:IsA("Sparkles")
+			then
+				table.insert(toDelete, inst)
+			elseif (inst:IsA("Model") or inst:IsA("Folder") or inst:IsA("BasePart"))
+				and hasAnyKeyword(inst.Name:lower(), MAP_DECOR_KEYWORDS)
+				and isSafeToDeleteMapProp(inst)
+			then
+				table.insert(toDelete, inst)
+			end
+		end
+		if i % 150 == 0 then
+			task.wait()
+		end
+	end
+
+	local deleted = 0
+	for i, inst in toDelete do
+		if State.Destroyed then
+			break
+		end
+		if inst and inst.Parent then
+			local ok = pcall(optDestroy, inst)
+			if ok then
+				deleted += 1
+			end
+		end
+		if i % 60 == 0 then
+			task.wait()
+		end
+	end
+	return deleted
+end
+
+local function cleanMapNow()
+	if State.Destroyed then
+		return
+	end
+	task.spawn(function()
+		-- Delete unnecessary PostEffects in Lighting (always preserve 3TCHubEventBlur / 3TCHubBlur)
+		for _, effect in Lighting:GetChildren() do
+			if effect.Name ~= "3TCHubEventBlur" and effect.Name ~= "3TCHubBlur" then
+				if effect:IsA("SunRaysEffect") or effect:IsA("BloomEffect")
+					or effect:IsA("ColorCorrectionEffect") or effect:IsA("DepthOfFieldEffect")
+				then
+					pcall(optDestroy, effect)
+				end
+			end
+		end
+		-- Clean base Map folder if present
+		local mapFolder = workspace:FindFirstChild("Map") or workspace:FindFirstChild("Map2") or workspace:FindFirstChild("Map3")
+		if mapFolder then
+			cleanMapRoot(mapFolder)
+		end
+		-- Clean active instance map (e.g. ChristmasRng) if present
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = things and things:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		if active then
+			for _, instMap in active:GetChildren() do
+				cleanMapRoot(instMap)
+			end
+		end
+	end)
+end
+
 if Config.AutoBoostFPS then
 	task.defer(boostFps)
+end
+if Config.CleanMap then
+	task.delay(2, cleanMapNow)
+	task.spawn(function()
+		local things = workspace:FindFirstChild("__THINGS") or workspace:WaitForChild("__THINGS", 15)
+		local container = things and (things:FindFirstChild("__INSTANCE_CONTAINER") or things:WaitForChild("__INSTANCE_CONTAINER", 15))
+		local active = container and (container:FindFirstChild("Active") or container:WaitForChild("Active", 15))
+		if State.Destroyed or not active then
+			return
+		end
+		Util.trackConn(active.ChildAdded:Connect(function(instMap)
+			if State.Destroyed or not Config.CleanMap then
+				return
+			end
+			task.delay(2.5, function()
+				if not State.Destroyed and Config.CleanMap and instMap and instMap.Parent then
+					cleanMapRoot(instMap)
+				end
+			end)
+		end))
+	end)
 end
 if Config.Disable3DRendering then
 	pcall(RunService.Set3dRenderingEnabled, RunService, false)
@@ -4552,6 +4729,7 @@ end)
 local api = {
 	Config = Config,
 	BoostFPS = boostFps,
+	CleanMap = cleanMapNow,
 	SetFpsCap = applyFpsCap,
 	Set3DRendering = function(enabled)
 		if Status._applyRender3D then
