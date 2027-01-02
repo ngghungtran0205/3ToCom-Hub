@@ -47,11 +47,11 @@ local Config = {
 	},
 
 	Movement = {
-		SmoothMove = true, -- slowly glide (tween-tele) to farm & crafting machines
+		SmoothMove = true, -- smooth anchored glide (no flying/bouncing)
 		MoveSpeed = 65, -- studs per second (lower = slower glide)
-		MaxMoveDuration = 4.0,
+		MaxMoveDuration = 3.5,
 		MinMoveDuration = 0.25,
-		MoveToMachines = true, -- glide to Dice Table, Potion Crafting, Merchants, Tree & Chests
+		MoveToMachines = false, -- buying dice, crafting potions, upgrading dice & selling pets stay at farm (no tele)
 	},
 
 	StarterPet = {
@@ -499,6 +499,8 @@ function Util.getInstancePosition(inst)
 	return if p then p.Position else nil
 end
 
+local isMovingLock = false
+
 function Util.smoothMoveTo(targetCFrameOrPos, customSpeed)
 	if State.Destroyed then
 		return false
@@ -516,14 +518,18 @@ function Util.smoothMoveTo(targetCFrameOrPos, customSpeed)
 		return false
 	end
 
-	if activeMoveTween then
-		pcall(activeMoveTween.Cancel, activeMoveTween)
-		activeMoveTween = nil
+	-- Prevent multiple workers from fighting over character position simultaneously
+	if isMovingLock then
+		return false
 	end
 
 	local mCfg = Config.Movement
 	local dist = (root.Position - targetCF.Position).Magnitude
-	if not mCfg.SmoothMove or dist <= 4 then
+	if dist <= 6 then
+		return true
+	end
+
+	if not mCfg.SmoothMove then
 		return pcall(function()
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
@@ -531,50 +537,54 @@ function Util.smoothMoveTo(targetCFrameOrPos, customSpeed)
 		end)
 	end
 
-	local speed = math.max(10, tonumber(customSpeed or mCfg.MoveSpeed) or 65)
-	local duration = math.clamp(dist / speed, tonumber(mCfg.MinMoveDuration) or 0.25, tonumber(mCfg.MaxMoveDuration) or 4.0)
-
-	local char = localPlayer.Character
-	local restoredParts = {}
-	if char then
-		for _, desc in char:GetDescendants() do
-			if desc:IsA("BasePart") and desc.CanCollide then
-				restoredParts[desc] = true
-				pcall(function() desc.CanCollide = false end)
-			end
-		end
+	if activeMoveTween then
+		pcall(activeMoveTween.Cancel, activeMoveTween)
+		activeMoveTween = nil
 	end
 
+	isMovingLock = true
+	local speed = math.max(15, tonumber(customSpeed or mCfg.MoveSpeed) or 65)
+	local duration = math.clamp(dist / speed, tonumber(mCfg.MinMoveDuration) or 0.25, tonumber(mCfg.MaxMoveDuration) or 3.5)
+
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+	-- Anchor HRP during glide so gravity/physics never fight the tween or cause flying/bouncing
 	pcall(function()
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
+		if hum then
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+		root.Anchored = true
 	end)
 
-	local tw = TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCF })
+	local tw = TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CFrame = targetCF })
 	activeMoveTween = tw
 	tw:Play()
 
 	local finished = false
-	tw.Completed:Connect(function()
+	local conn = tw.Completed:Connect(function()
 		finished = true
 	end)
-	local deadline = os.clock() + duration + 0.2
+	local deadline = os.clock() + duration + 0.15
 	while not finished and not State.Destroyed and activeMoveTween == tw and os.clock() < deadline do
-		pcall(function()
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
 		task.wait(0.05)
 	end
+	pcall(function() conn:Disconnect() end)
 
 	if activeMoveTween == tw then
 		activeMoveTween = nil
 	end
-	for part in restoredParts do
-		if part and part.Parent then
-			pcall(function() part.CanCollide = true end)
+
+	pcall(function()
+		if root and root.Parent then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.Anchored = false
 		end
-	end
+	end)
+	isMovingLock = false
 	return not State.Destroyed
 end
 
@@ -2885,13 +2895,76 @@ do
 		return false
 	end
 
+	-- Zone boundary & best-unlocked-zone helpers (1:1 with Library.Types.ChristmasRng.World + InstanceZoneCmds)
+	local function getChristmasWorldAndModel()
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local types = lib and lib:FindFirstChild("Types")
+		local xmasTypes = types and types:FindFirstChild("ChristmasRng")
+		local worldMod = xmasTypes and xmasTypes:FindFirstChild("World")
+		local world = nil
+		if worldMod and worldMod:IsA("ModuleScript") then
+			local okW, w = pcall(require, worldMod)
+			if okW and type(w) == "table" then
+				world = w
+			end
+		end
+		local zoneCount = 5
+		if xmasTypes and xmasTypes:IsA("ModuleScript") then
+			local okT, t = pcall(require, xmasTypes)
+			if okT and type(t) == "table" and type(t.ZONES) == "table" and #t.ZONES > 0 then
+				zoneCount = #t.ZONES
+			end
+		end
+		local things = workspace:FindFirstChild("__THINGS")
+		local container = things and things:FindFirstChild("__INSTANCE_CONTAINER")
+		local active = container and container:FindFirstChild("Active")
+		local xmasModel = active and active:FindFirstChild(cfg.InstanceName)
+		return world, xmasModel, zoneCount
+	end
+
+	local function getPositionZoneIndex(pos)
+		if not pos then
+			return 1
+		end
+		local world, xmasModel, zoneCount = getChristmasWorldAndModel()
+		if world and type(world.Inside) == "function" and xmasModel then
+			for z = 2, zoneCount do
+				local okIn, inside = pcall(world.Inside, xmasModel, z, pos)
+				if okIn and inside == true then
+					return z
+				end
+			end
+		end
+		return 1
+	end
+
+	local function isPositionInUnlockedZone(pos)
+		local z = getPositionZoneIndex(pos)
+		if z <= 1 then
+			return true
+		end
+		return isChristmasZoneUnlocked(z)
+	end
+
+	local function getBestUnlockedZoneIndex()
+		local _, _, zoneCount = getChristmasWorldAndModel()
+		for z = zoneCount, 2, -1 do
+			if isChristmasZoneUnlocked(z) then
+				return z
+			end
+		end
+		return 1
+	end
+
 	local function getEventBreakables()
-		local chestIds, stationIds = {}, {}
+		local chestEntries = {}
+		local bestZoneIds, fallbackIds = {}, {}
 		local seen = {}
-		local chestPos, stationPos = nil, nil
+		local bestZonePos, fallbackPos = nil, nil
+		local bestZoneIdx = getBestUnlockedZoneIndex()
 		local root = Util.getRootPart()
 		local rootPos = if root then root.Position else nil
-		local bestStationDist = math.huge
+		local bestDistBestZone, bestDistFallback = math.huge, math.huge
 
 		local function consider(inst)
 			if not inst or not inst.Parent then
@@ -2903,18 +2976,26 @@ do
 			end
 			seen[idStr] = true
 			local pos = Util.getInstancePosition(inst)
+			-- Never target breakables inside a locked zone
+			if pos and not isPositionInUnlockedZone(pos) then
+				return
+			end
 			if isChestBreakable(inst) then
-				table.insert(chestIds, idStr)
-				if not chestPos and pos then
-					chestPos = pos
-				end
+				table.insert(chestEntries, { id = idStr, pos = pos })
 			elseif cfg.AutoFarmPass then
-				table.insert(stationIds, idStr)
-				if pos then
-					local d = if rootPos then (pos - rootPos).Magnitude else 0
-					if d < bestStationDist then
-						bestStationDist = d
-						stationPos = pos
+				local z = if pos then getPositionZoneIndex(pos) else 1
+				local d = if (pos and rootPos) then (pos - rootPos).Magnitude else 0
+				if z == bestZoneIdx then
+					table.insert(bestZoneIds, idStr)
+					if pos and d < bestDistBestZone then
+						bestDistBestZone = d
+						bestZonePos = pos
+					end
+				else
+					table.insert(fallbackIds, idStr)
+					if pos and d < bestDistFallback then
+						bestDistFallback = d
+						fallbackPos = pos
 					end
 				end
 			end
@@ -2934,7 +3015,9 @@ do
 			end
 		end
 
-		return chestIds, chestPos, stationIds, stationPos
+		local stationIds = if #bestZoneIds > 0 then bestZoneIds else fallbackIds
+		local stationPos = if #bestZoneIds > 0 then bestZonePos else fallbackPos
+		return chestEntries, stationIds, stationPos, bestZoneIdx
 	end
 
 	local function collectEventLoot()
@@ -2965,11 +3048,10 @@ do
 		return collected
 	end
 
-	-- Auto-interact with Winter 2026 Event Pass Quest targets:
-	-- Hidden Present, Mega Present, Green/Silver Bell, Elf (touch / ProximityPrompt / ClickDetector)
+	-- Auto-interact with Winter 2026 Event Pass Quest targets (only in unlocked zones, never interrupting chest breaking)
 	local lastQuestInteractAt = 0
 	local function interactPassQuestTargets()
-		if not cfg.AutoFarmPass or (os.clock() - lastQuestInteractAt) < 4.0 then
+		if not cfg.AutoFarmPass or (os.clock() - lastQuestInteractAt) < 5.0 then
 			return false
 		end
 		lastQuestInteractAt = os.clock()
@@ -2981,7 +3063,7 @@ do
 			return false
 		end
 
-		local questKeywords = { "hiddenpresent", "megapresent", "silverbell", "greenbell", "findelf", "elf" }
+		local questKeywords = { "megapresent", "silverbell", "greenbell", "findelf" }
 		for _, desc in xmasActive:GetDescendants() do
 			local nLower = desc.Name:lower()
 			local matched = false
@@ -2995,7 +3077,7 @@ do
 				local prompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true)
 				local clickDet = desc:FindFirstChildWhichIsA("ClickDetector", true)
 				local pos = Util.getInstancePosition(desc)
-				if pos and (prompt or clickDet or desc:IsA("BasePart") or desc:IsA("Model")) then
+				if pos and isPositionInUnlockedZone(pos) and (prompt or clickDet or desc:IsA("BasePart") or desc:IsA("Model")) then
 					local root = Util.getRootPart()
 					if root and (root.Position - pos).Magnitude > 16 and (root.Position - pos).Magnitude < 350 then
 						Status.set("Pass Quest: Moving to " .. desc.Name, "Complete Event Pass Quest")
@@ -3026,55 +3108,88 @@ do
 			worker.Running = false
 			return
 		end
-		print("[ChristmasBreakChest] loaded | farming Chests + Winter 2026 Pass Quests & Station Breakables...")
+		print("[ChristmasBreakChest] loaded | Chest-until-broken + Best Unlocked Zone farm...")
 		local cycle = 0
+		local lockedChestId = nil
+
 		while not State.Destroyed and worker.Running do
-			-- Check interactive Pass Quest targets (Hidden Present, Mega Present, Green Bell, Elf)
-			interactPassQuestTargets()
+			local chestEntries, stationIds, stationPos, bestZoneIdx = getEventBreakables()
 
-			local chestIds, chestPos, stationIds, stationPos = getEventBreakables()
-
-			-- Priority 1: Spawned Luck/Mega Chests; Priority 2: Station Breakables (Zones 2-5) for Pass Quests
-			local targetIds = if #chestIds > 0 then chestIds else stationIds
-			local targetPos = if #chestIds > 0 then chestPos else stationPos
-			local isChest = (#chestIds > 0)
-
-			if #targetIds > 0 then
-				cycle += 1
-				if targetPos then
-					local root = Util.getRootPart()
-					if root and (root.Position - targetPos).Magnitude > 20 then
-						Status.set(
-							if isChest then ("Moving to Spawned Chest (#" .. tostring(targetIds[1]) .. ")") else "Moving to Season Pass Station Breakables",
-							"Break & Collect Loot"
-						)
-						Util.smoothMoveTo(CFrame.new(targetPos + Vector3.new(0, 3, 5)))
+			-- Priority 1: If a chest exists, lock onto it and keep breaking UNTIL IT IS COMPLETELY BROKEN
+			local activeChest = nil
+			if #chestEntries > 0 then
+				if lockedChestId then
+					for _, c in chestEntries do
+						if c.id == lockedChestId then
+							activeChest = c
+							break
+						end
 					end
 				end
-				Status.set(
-					if isChest then ("Breaking Spawned Chest (#" .. tostring(targetIds[1]) .. ")") else ("Farming Season Pass Breakables (" .. tostring(#targetIds) .. ")"),
-					"Collect Loot & Progress Season Pass"
-				)
-				local limit = math.min(#targetIds, if isChest then #targetIds else 12)
-				for i = 1, limit do
-					Util.callRemote(damageRemote, targetIds[i])
+				if not activeChest then
+					activeChest = chestEntries[1]
+					lockedChestId = activeChest.id
 				end
-				if joinRemote and cycle % 4 == 1 then
+			else
+				lockedChestId = nil
+			end
+
+			if activeChest then
+				cycle += 1
+				if activeChest.pos then
+					local root = Util.getRootPart()
+					if root and (root.Position - activeChest.pos).Magnitude > 18 then
+						Status.set("Moving to Chest (#" .. tostring(activeChest.id) .. ")", "Break Chest Until Broken")
+						Util.smoothMoveTo(CFrame.new(activeChest.pos + Vector3.new(0, 3, 5)))
+					end
+				end
+				Status.set("Breaking Chest (#" .. tostring(activeChest.id) .. ")", "Stay Until Chest Is Broken")
+				Util.callRemote(damageRemote, activeChest.id)
+				if joinRemote and cycle % 3 == 1 then
 					local petUids = collectPetUids()
 					if #petUids > 0 then
 						local map = {}
-						for i = 1, limit do
-							map[targetIds[i]] = petUids[((i - 1) % #petUids) + 1]
+						for _, c in chestEntries do
+							map[c.id] = petUids[1]
 						end
 						Util.callRemote(joinRemote, map)
 					end
 				end
-				-- Always pull & collect dropped Lootbags/Orbs so "Collect loot from 20 station breakables" completes
 				collectEventLoot()
 				task.wait(cfg.ChestDamageInterval)
 			else
-				collectEventLoot()
-				task.wait(0.6)
+				-- No chest spawned: check pass quest targets & farm at Best Unlocked Zone
+				interactPassQuestTargets()
+				if #stationIds > 0 then
+					cycle += 1
+					if stationPos then
+						local root = Util.getRootPart()
+						if root and (root.Position - stationPos).Magnitude > 22 then
+							Status.set("Moving to Best Zone " .. tostring(bestZoneIdx), "Farm Best Place Until Chest Spawns")
+							Util.smoothMoveTo(CFrame.new(stationPos + Vector3.new(0, 3, 5)))
+						end
+					end
+					Status.set("Farming Best Zone " .. tostring(bestZoneIdx) .. " (" .. tostring(#stationIds) .. ")", "Break & Collect Loot")
+					local limit = math.min(#stationIds, 12)
+					for i = 1, limit do
+						Util.callRemote(damageRemote, stationIds[i])
+					end
+					if joinRemote and cycle % 4 == 1 then
+						local petUids = collectPetUids()
+						if #petUids > 0 then
+							local map = {}
+							for i = 1, limit do
+								map[stationIds[i]] = petUids[((i - 1) % #petUids) + 1]
+							end
+							Util.callRemote(joinRemote, map)
+						end
+					end
+					collectEventLoot()
+					task.wait(cfg.ChestDamageInterval)
+				else
+					collectEventLoot()
+					task.wait(0.6)
+				end
 			end
 		end
 	end)
@@ -3118,7 +3233,7 @@ do
 		end
 	end)
 
-	-- 10b. Auto Collect Hidden Presents (1:1 with Library.Util.ChristmasRngHidden)
+	-- 10b. Auto Collect Hidden Presents (1:1 with Library.Util.ChristmasRngHidden — SKIPS locked zones!)
 	local function getChristmasHiddenModule()
 		local lib = ReplicatedStorage:FindFirstChild("Library")
 		local util = lib and lib:FindFirstChild("Util")
@@ -3180,6 +3295,10 @@ do
 			end
 			if type(spot) == "table" and spot.Id and not foundSet[spot.Id] and typeof(spot.CFrame) == "CFrame" then
 				local targetPos = spot.CFrame.Position
+				-- NEVER teleport to a hidden present located inside a locked zone
+				if not isPositionInUnlockedZone(targetPos) then
+					continue
+				end
 				Status.set(
 					string.format("Getting Hidden Present #%d (%d/%d)", spot.Id, foundCount + visited, math.max(total, #spots)),
 					"Boost Golden/Rainbow/Shiny Odds"
