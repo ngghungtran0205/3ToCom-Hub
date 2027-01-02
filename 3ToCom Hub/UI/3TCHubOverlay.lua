@@ -335,11 +335,13 @@ local Config = {
 	AutoEquipBest = {
 		AutoStart = true,
 		ToggleKey = Enum.KeyCode.P,
-		Interval = 5.0, -- seconds between equip-best checks
-		Cooldown = 3.0, -- minimum seconds between equip-best triggers
-		-- Unverified remote name: leave nil until confirmed with RemoteSpy (clicks in-game "Equip Best" button otherwise)
+		Interval = 3.0, -- seconds between equip-best checks
+		Cooldown = 2.0, -- minimum seconds between equip-best triggers
 		RemoteName = nil,
 		ButtonKeywords = { "equip best", "equipbest" },
+		TeamModeRemotes = { "Teams_SetMode", "CustomTeams_SetMode", "Teams: Set Mode", "Pets_SetTeamMode" },
+		AutoEquipRemotes = { "Pets_SetAutoEquip", "Pets_EquipBest", "Pets: Equip Best", "EquipBest", "Pet_EquipBest" },
+		ManualEquipRemotes = { "Pets_Equip", "Pets_SetEquipped" },
 		Debug = false,
 	},
 	NewbieFlow = {
@@ -4289,38 +4291,231 @@ local EquipBest = {}
 do
 	local cfg = Config.AutoEquipBest
 	local lastEquipTime = 0
+	local lastPetFingerprint = nil
+	local cachedClientMods = {}
 
-	local function findEquipBestButton()
+	local function getClientMod(modName)
+		if cachedClientMods[modName] ~= nil then
+			return cachedClientMods[modName] or nil
+		end
+		local lib = ReplicatedStorage:FindFirstChild("Library")
+		local client = lib and lib:FindFirstChild("Client")
+		local mod = client and client:FindFirstChild(modName)
+		if mod and mod:IsA("ModuleScript") then
+			local ok, res = pcall(require, mod)
+			if ok and type(res) == "table" then
+				cachedClientMods[modName] = res
+				return res
+			end
+		end
+		cachedClientMods[modName] = false
+		return nil
+	end
+
+	local function getSaveData()
+		local saveMod = getClientMod("Save")
+		if saveMod and type(saveMod.Get) == "function" then
+			local ok, data = pcall(saveMod.Get)
+			if ok and type(data) == "table" then
+				return data
+			end
+		end
+		return nil
+	end
+
+	local function isTeamModeActive(save)
+		if type(save) == "table" and save.TeamMode == true then
+			return true
+		end
+		local teamsCmds = getClientMod("CustomTeamsCmds")
+		if teamsCmds then
+			for _, fnName in { "GetMode", "IsTeamMode", "IsEnabled" } do
+				if type(teamsCmds[fnName]) == "function" then
+					local ok, val = pcall(teamsCmds[fnName])
+					if ok and val == true then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function disableTeamMode()
+		local changed = false
+		local teamsCmds = getClientMod("CustomTeamsCmds")
+		if teamsCmds then
+			for _, fnName in { "SetMode", "SetTeamMode" } do
+				if type(teamsCmds[fnName]) == "function" then
+					local ok = pcall(teamsCmds[fnName], false)
+					if ok then
+						changed = true
+						break
+					end
+				end
+			end
+		end
+		for _, rName in cfg.TeamModeRemotes or {} do
+			local remote = Util.getRemote(rName, 0)
+			if remote then
+				local ok = Util.callRemote(remote, false)
+				if ok then
+					changed = true
+					break
+				end
+			end
+		end
+		return changed
+	end
+
+	local function computeTopPets(save)
+		local inv = type(save) == "table" and save.Inventory
+		local petInv = type(inv) == "table" and inv.Pet
+		if type(petInv) ~= "table" then
+			return {}, ""
+		end
+
+		local petItemMod = nil
+		do
+			local lib = ReplicatedStorage:FindFirstChild("Library")
+			local items = lib and lib:FindFirstChild("Items")
+			local mod = items and items:FindFirstChild("PetItem")
+			if mod and mod:IsA("ModuleScript") then
+				local ok, res = pcall(require, mod)
+				if ok and (type(res) == "table" or type(res) == "function") then
+					petItemMod = res
+				end
+			end
+		end
+
+		local list = {}
+		for uid, entry in petInv do
+			if type(entry) == "table" and type(entry.id) == "string" then
+				local score = 0
+				if petItemMod then
+					local okItem, petObj = pcall(function()
+						if type(petItemMod) == "function" then
+							return petItemMod(entry.id, entry)
+						elseif type(petItemMod.From) == "function" then
+							return petItemMod.From(entry)
+						elseif type(petItemMod.new) == "function" then
+							return petItemMod.new(entry.id, entry)
+						end
+						return nil
+					end)
+					if okItem and petObj then
+						for _, methodName in { "GetStrength", "GetPower", "Strength" } do
+							if type(petObj[methodName]) == "function" then
+								local okS, sVal = pcall(petObj[methodName], petObj)
+								if okS and type(sVal) == "number" and sVal > 0 then
+									score = sVal
+									break
+								end
+							end
+						end
+					end
+				end
+				if score <= 0 then
+					local idLower = entry.id:lower()
+					local tierBase = 10
+					if string.find(idLower, "gargantuan", 1, true) then
+						tierBase = 1e15
+					elseif string.find(idLower, "titanic", 1, true) then
+						tierBase = 1e12
+					elseif string.find(idLower, "huge", 1, true) then
+						tierBase = 1e9
+					end
+					local pt = tonumber(entry.pt) or 0
+					local mult = (if pt == 2 then 3 elseif pt == 1 then 1.5 else 1) * (if entry.sh == true then 2 else 1)
+					score = tierBase * mult
+				end
+				table.insert(list, {
+					uid = tostring(uid),
+					id = entry.id,
+					amount = math.max(1, tonumber(entry._am) or 1),
+					pt = tonumber(entry.pt) or 0,
+					sh = entry.sh == true,
+					score = score,
+				})
+			end
+		end
+
+		table.sort(list, function(a, b)
+			if a.score ~= b.score then
+				return a.score > b.score
+			end
+			return a.uid < b.uid
+		end)
+
+		local maxSlots = math.max(1, tonumber(save.MaxPetsEquipped) or 15)
+		local topUids = {}
+		local fpParts = {}
+		local used = 0
+		for _, pet in list do
+			if used >= maxSlots then
+				break
+			end
+			local take = math.min(pet.amount, maxSlots - used)
+			used += take
+			table.insert(topUids, pet.uid)
+			table.insert(fpParts, string.format("%s:%d:%d:%s:%d", pet.id, pet.pt, if pet.sh then 1 else 0, pet.uid, take))
+		end
+		return topUids, table.concat(fpParts, "|")
+	end
+
+	local function getEquippedUidSet(save)
+		local equipped = {}
+		local petNet = getClientMod("PetNetworking")
+		if petNet and type(petNet.EquippedPets) == "function" then
+			local ok, eqMap = pcall(petNet.EquippedPets)
+			if ok and type(eqMap) == "table" then
+				for k, v in eqMap do
+					if type(v) == "table" and v.euid then
+						equipped[tostring(v.euid)] = true
+					elseif type(v) == "table" and v.uid then
+						equipped[tostring(v.uid)] = true
+					else
+						equipped[tostring(k)] = true
+					end
+				end
+			end
+		end
+		if type(save) == "table" and type(save.EquippedPets) == "table" then
+			for k, v in save.EquippedPets do
+				if type(v) == "string" then
+					equipped[v] = true
+				elseif type(k) == "string" then
+					equipped[k] = true
+				end
+			end
+		end
+		return equipped
+	end
+
+	local function findEquipBestButton(teamModeOn)
 		local lp = Players.LocalPlayer
 		local playerGui = lp and lp:FindFirstChild("PlayerGui")
 		if not playerGui then
 			return nil
 		end
 		for _, desc in playerGui:GetDescendants() do
-			if desc:IsA("GuiButton") and not desc:IsDescendantOf(UI.ScreenGui) then
-				local nameLower = desc.Name:lower()
-				for _, kw in cfg.ButtonKeywords do
-					if string.find(nameLower, kw, 1, true) then
-						return desc
-					end
-				end
+			if desc:IsA("GuiButton") and desc.Visible and not desc:IsDescendantOf(UI.ScreenGui) then
+				local combined = desc.Name:lower()
 				if desc:IsA("TextButton") then
-					local txt = desc.Text:lower()
-					for _, kw in cfg.ButtonKeywords do
-						if string.find(txt, kw, 1, true) then
-							return desc
-						end
-					end
+					combined ..= " " .. desc.Text:lower()
 				end
 				for _, child in desc:GetChildren() do
 					if child:IsA("TextLabel") then
-						local txt = child.Text:lower()
-						for _, kw in cfg.ButtonKeywords do
-							if string.find(txt, kw, 1, true) then
-								return desc
-							end
-						end
+						combined ..= " " .. child.Text:lower()
 					end
+				end
+				for _, kw in cfg.ButtonKeywords do
+					if string.find(combined, kw, 1, true) then
+						return desc
+					end
+				end
+				if teamModeOn and (string.find(combined, "team mode", 1, true) or string.find(combined, "teammode", 1, true)) then
+					return desc
 				end
 			end
 		end
@@ -4336,31 +4531,115 @@ do
 			return false
 		end
 
-		if cfg.RemoteName then
-			local remote = Util.getRemote(cfg.RemoteName, 0)
-			if remote then
-				lastEquipTime = now
-				local ok, res = Util.callRemote(remote)
-				Util.log(cfg.Debug, "[AutoEquipBest]", "remote", cfg.RemoteName, "| ok:", ok, "| res:", res)
-				return ok
+		local save = getSaveData()
+		local teamModeOn = isTeamModeActive(save)
+		local topUids, fingerprint = computeTopPets(save)
+
+		local missingTopPet = false
+		if #topUids > 0 then
+			local equippedSet = getEquippedUidSet(save)
+			if next(equippedSet) ~= nil then
+				for _, uid in topUids do
+					if not equippedSet[uid] then
+						missingTopPet = true
+						break
+					end
+				end
 			end
 		end
 
-		local btn = findEquipBestButton()
-		if btn then
-			lastEquipTime = now
-			local ok = Util.clickGuiButton(btn)
-			Util.log(cfg.Debug, "[AutoEquipBest]", "clicked", btn:GetFullName(), "| ok:", ok)
-			return ok
+		if not force and not teamModeOn and not missingTopPet and fingerprint ~= "" and fingerprint == lastPetFingerprint then
+			return false
 		end
-		return false
+
+		lastEquipTime = now
+		local didAction = false
+
+		if cfg.RemoteName then
+			local remote = Util.getRemote(cfg.RemoteName, 0)
+			if remote then
+				local ok, res = Util.callRemote(remote)
+				Util.log(cfg.Debug, "[AutoEquipBest]", "remote", cfg.RemoteName, "| ok:", ok, "| res:", res)
+				if ok then
+					didAction = true
+				end
+			end
+		end
+
+		if teamModeOn or force then
+			if disableTeamMode() then
+				didAction = true
+				Util.log(cfg.Debug, "[AutoEquipBest]", "Disabled TeamMode")
+			end
+		end
+
+		for _, modName in { "PetNetworking", "PetCmds", "EquipsCmds" } do
+			local mod = getClientMod(modName)
+			if mod then
+				for _, fnName in { "EquipBest", "RefreshEquipped", "UpdateEquipped" } do
+					if type(mod[fnName]) == "function" then
+						local ok = pcall(mod[fnName])
+						if ok then
+							didAction = true
+							break
+						end
+					end
+				end
+			end
+		end
+
+		for _, rName in cfg.AutoEquipRemotes or {} do
+			local remote = Util.getRemote(rName, 0)
+			if remote then
+				local ok = if string.find(rName:lower(), "autoequip", 1, true)
+					then Util.callRemote(remote, true)
+					else Util.callRemote(remote)
+				if ok then
+					didAction = true
+					break
+				end
+			end
+		end
+
+		if (missingTopPet or force) and #topUids > 0 then
+			for _, rName in cfg.ManualEquipRemotes or {} do
+				local remote = Util.getRemote(rName, 0)
+				if remote then
+					local ok = Util.callRemote(remote, topUids)
+					if ok then
+						didAction = true
+						break
+					end
+				end
+			end
+		end
+
+		if not didAction and (teamModeOn or missingTopPet or force) then
+			local btn = findEquipBestButton(teamModeOn)
+			if btn then
+				local ok = Util.clickGuiButton(btn)
+				Util.log(cfg.Debug, "[AutoEquipBest]", "clicked", btn:GetFullName(), "| ok:", ok)
+				if ok then
+					didAction = true
+				end
+			end
+		end
+
+		if fingerprint ~= "" then
+			lastPetFingerprint = fingerprint
+		end
+		return didAction
 	end
 
 	EquipBest.Worker = Util.createWorker("AutoEquipBest", function(worker)
 		print("[AutoEquipBest] loaded | toggle:", cfg.ToggleKey.Name)
+		EquipBest.equipNow(true)
 		while not State.Destroyed and worker.Running do
-			EquipBest.equipNow(false)
 			task.wait(cfg.Interval)
+			if not worker.Running or State.Destroyed then
+				break
+			end
+			EquipBest.equipNow(false)
 		end
 	end)
 end
