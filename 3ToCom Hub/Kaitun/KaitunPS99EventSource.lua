@@ -32,8 +32,9 @@ end
 local Config = {
 	AntiAFK = true,
 	LockFps = true,
-	TargetFps = 30,
+	TargetFps = 60,
 	AutoBoostFPS = true,
+	HideOtherPlayers = true, -- hides other players' characters/effects for higher FPS
 	Disable3DRendering = false, -- true = ultra-low GPU AFK
 	ShowStatusGui = true,
 	Debug = false,
@@ -59,8 +60,8 @@ local Config = {
 		PetName = "Cat", -- e.g. "Cat" or "Dog"
 		RemoteName = "Pick Starter Pets", -- verified
 		AutoEquipBest = true,
-		EquipBestInterval = 3.0,
-		EquipBestCooldown = 2.0,
+		EquipBestInterval = 6.0,
+		EquipBestCooldown = 4.0,
 		EquipBestKeywords = { "equip best", "equipbest" },
 		TeamModeRemotes = { "Teams_SetMode", "CustomTeams_SetMode", "Teams: Set Mode", "Pets_SetTeamMode" },
 		AutoEquipRemotes = { "Pets_SetAutoEquip", "Pets_EquipBest", "Pets: Equip Best", "EquipBest", "Pet_EquipBest" },
@@ -649,8 +650,22 @@ if Config.AntiAFK then
 	end))
 end
 
-if Config.LockFps and typeof(setfpscap) == "function" then
-	pcall(setfpscap, tonumber(Config.TargetFps) or 30)
+local function applyFpsCap(fps)
+	local target = tonumber(fps) or tonumber(Config.TargetFps) or 60
+	if typeof(setfpscap) == "function" then
+		pcall(setfpscap, target)
+	elseif typeof(set_fps_cap) == "function" then
+		pcall(set_fps_cap, target)
+	end
+end
+
+if Config.LockFps then
+	applyFpsCap(Config.TargetFps)
+	task.delay(5, function()
+		if not State.Destroyed and Config.LockFps then
+			applyFpsCap(Config.TargetFps)
+		end
+	end)
 end
 
 -- ============================================================================
@@ -1066,50 +1081,116 @@ do
 end
 
 -- ============================================================================
--- IMPROVED FPS BOOSTER (PRESERVES 3TCHubEventBlur, THROTTLED ZERO-FREEZE SCAN)
+-- CRASH-PROOF FPS BOOSTER (PRESERVES 3TCHubEventBlur, BATCHED QUEUE, ZERO-CLOSURE)
 -- ============================================================================
+local function optBasePart(inst)
+	inst.Material = Enum.Material.SmoothPlastic
+	inst.Reflectance = 0
+	inst.CastShadow = false
+end
+
+local function optDecal(inst)
+	inst.Transparency = 1
+end
+
+local function optParticle(inst)
+	inst.Enabled = false
+	inst.Rate = 0
+end
+
+local function optDisable(inst)
+	inst.Enabled = false
+end
+
+local function optHideVisible(inst)
+	inst.Visible = false
+end
+
+local function optSpecialMesh(inst)
+	inst.TextureId = ""
+end
+
+local function optHideOtherCharPart(inst)
+	inst.LocalTransparencyModifier = 1
+	inst.CastShadow = false
+end
+
 local function boostFps()
 	if State.Destroyed or State.FpsBoostApplied then
 		return
 	end
 	State.FpsBoostApplied = true
 
+	-- Zero-closure, zero-Destroy optimizer (safe to call on any workspace instance)
 	local function optimizeInst(inst)
-		if inst.Name == "3TCHubEventBlur" or inst.Name == "3TCHubBlur" then
+		if not inst or not inst.Parent then
+			return
+		end
+		local name = inst.Name
+		if name == "3TCHubEventBlur" or name == "3TCHubBlur" then
 			return
 		end
 		if inst:IsA("BasePart") then
-			pcall(function()
-				inst.Material = Enum.Material.SmoothPlastic
-				inst.Reflectance = 0
-				inst.CastShadow = false
-			end)
-			if inst:IsA("MeshPart") then
-				pcall(function()
-					inst.TextureID = ""
-					inst.RenderFidelity = Enum.RenderFidelity.Performance
-				end)
-			end
+			pcall(optBasePart, inst)
+		elseif inst:IsA("ParticleEmitter") then
+			pcall(optParticle, inst)
+		elseif inst:IsA("Trail") or inst:IsA("Beam") or inst:IsA("Fire") or inst:IsA("Smoke")
+			or inst:IsA("Sparkles") or inst:IsA("Highlight")
+			or inst:IsA("PointLight") or inst:IsA("SpotLight") or inst:IsA("SurfaceLight")
+			or inst:IsA("Clouds")
+		then
+			pcall(optDisable, inst)
 		elseif inst:IsA("Decal") or inst:IsA("Texture") then
-			pcall(function() inst.Transparency = 1 end)
-		elseif inst:IsA("ParticleEmitter") or inst:IsA("Trail") then
-			pcall(function()
-				inst.Lifetime = NumberRange.new(0)
-				inst.Rate = 0
-				inst.Enabled = false
-			end)
-		elseif inst:IsA("Fire") or inst:IsA("SpotLight") or inst:IsA("PointLight") or inst:IsA("SurfaceLight")
-			or inst:IsA("Smoke") or inst:IsA("Sparkles") or inst:IsA("Beam") or inst:IsA("Highlight") then
-			pcall(function() inst.Enabled = false end)
+			pcall(optDecal, inst)
 		elseif inst:IsA("Explosion") then
-			pcall(function() inst.Visible = false end)
+			pcall(optHideVisible, inst)
 		elseif inst:IsA("SpecialMesh") then
-			pcall(function() inst.TextureId = "" end)
-		elseif inst:IsA("SurfaceAppearance") or inst:IsA("Clouds") or inst:IsA("ShirtGraphic") or inst:IsA("Shirt") or inst:IsA("Pants") then
-			pcall(function() inst:Destroy() end)
+			pcall(optSpecialMesh, inst)
 		end
 	end
 
+	-- Hide other players' characters & accessories (huge FPS boost in crowded servers, zero Destroy crashes)
+	local function hidePlayerCharacter(plr)
+		if not Config.HideOtherPlayers or plr == localPlayer then
+			return
+		end
+		local function applyToChar(char)
+			if not char or State.Destroyed then
+				return
+			end
+			task.defer(function()
+				if State.Destroyed or not char.Parent then
+					return
+				end
+				for _, desc in char:GetDescendants() do
+					if desc:IsA("BasePart") then
+						pcall(optHideOtherCharPart, desc)
+					elseif desc:IsA("Decal") or desc:IsA("Texture") then
+						pcall(optDecal, desc)
+					elseif desc:IsA("ParticleEmitter") then
+						pcall(optParticle, desc)
+					elseif desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Highlight")
+						or desc:IsA("PointLight") or desc:IsA("SpotLight") or desc:IsA("SurfaceLight")
+					then
+						pcall(optDisable, desc)
+					end
+				end
+			end)
+		end
+		if plr.Character then
+			applyToChar(plr.Character)
+		end
+		Util.trackConn(plr.CharacterAdded:Connect(applyToChar))
+	end
+
+	if Config.HideOtherPlayers then
+		for _, plr in Players:GetPlayers() do
+			hidePlayerCharacter(plr)
+		end
+		Util.trackConn(Players.PlayerAdded:Connect(hidePlayerCharacter))
+	end
+
+	-- Lighting & Sky optimizations (never mutates Lighting.Technology to avoid GPU shader recompile crash)
 	pcall(function()
 		Lighting.GlobalShadows = false
 		Lighting.FogEnd = 9e9
@@ -1118,21 +1199,21 @@ local function boostFps()
 		Lighting.EnvironmentSpecularScale = 0
 		Lighting.ShadowSoftness = 0
 	end)
-	pcall(function()
-		if typeof(sethiddenproperty) == "function" then
-			sethiddenproperty(Lighting, "Technology", Enum.Technology.Compatibility)
-		end
-	end)
 
 	for _, effect in Lighting:GetChildren() do
 		if effect.Name ~= "3TCHubEventBlur" and effect.Name ~= "3TCHubBlur" then
 			if effect:IsA("PostEffect") then
-				pcall(function() effect.Enabled = false end)
+				pcall(optDisable, effect)
 			elseif effect:IsA("Atmosphere") then
 				pcall(function()
 					effect.Density = 0
 					effect.Haze = 0
 					effect.Glare = 0
+				end)
+			elseif effect:IsA("Sky") then
+				pcall(function()
+					effect.CelestialBodiesShown = false
+					effect.StarCount = 0
 				end)
 			end
 		end
@@ -1154,10 +1235,16 @@ local function boostFps()
 	end
 
 	pcall(function()
+		local SoundService = game:GetService("SoundService")
+		SoundService.AmbientReverb = Enum.ReverbType.NoReverb
+	end)
+
+	pcall(function()
 		settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
 		settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
 	end)
 
+	-- Throttled initial workspace sweep (yields every 120 instances to prevent freeze/crash)
 	task.spawn(function()
 		local descendants = workspace:GetDescendants()
 		for i, inst in descendants do
@@ -1165,17 +1252,50 @@ local function boostFps()
 				return
 			end
 			optimizeInst(inst)
-			if i % 250 == 0 then
+			if i % 120 == 0 then
 				task.wait()
 			end
 		end
 	end)
 
+	-- Batched queue for newly spawned instances (prevents DescendantAdded spam & C-stack/GC crashes)
+	local pendingQueue = {}
+	local MAX_QUEUE = 1500
 	Util.trackConn(workspace.DescendantAdded:Connect(function(inst)
-		if not State.Destroyed then
-			optimizeInst(inst)
+		if State.Destroyed then
+			return
+		end
+		if #pendingQueue < MAX_QUEUE then
+			table.insert(pendingQueue, inst)
 		end
 	end))
+
+	task.spawn(function()
+		while not State.Destroyed do
+			local count = #pendingQueue
+			if count > 0 then
+				local batch = math.min(count, 80)
+				for i = 1, batch do
+					local inst = pendingQueue[i]
+					if inst then
+						optimizeInst(inst)
+					end
+				end
+				-- Compact remaining items
+				if batch >= count then
+					table.clear(pendingQueue)
+				else
+					local remaining = count - batch
+					table.move(pendingQueue, batch + 1, count, 1)
+					for i = remaining + 1, count do
+						pendingQueue[i] = nil
+					end
+				end
+			end
+			task.wait(0.15)
+		end
+		table.clear(pendingQueue)
+	end)
 end
 
 if Config.AutoBoostFPS then
@@ -1291,6 +1411,9 @@ do
 		return changed
 	end
 
+	local cachedPetItemMod = nil
+	local cachedPetScoreBySpec = {}
+
 	local function computeTopPets(save)
 		local inv = type(save) == "table" and save.Inventory
 		local petInv = type(inv) == "table" and inv.Pet
@@ -1298,66 +1421,72 @@ do
 			return {}, ""
 		end
 
-		local petItemMod = nil
-		do
+		if cachedPetItemMod == nil then
 			local lib = ReplicatedStorage:FindFirstChild("Library")
 			local items = lib and lib:FindFirstChild("Items")
 			local mod = items and items:FindFirstChild("PetItem")
 			if mod and mod:IsA("ModuleScript") then
 				local ok, res = pcall(require, mod)
-				if ok and (type(res) == "table" or type(res) == "function") then
-					petItemMod = res
-				end
+				cachedPetItemMod = if ok and (type(res) == "table" or type(res) == "function") then res else false
+			else
+				cachedPetItemMod = false
 			end
 		end
+		local petItemMod = cachedPetItemMod or nil
 
 		local list = {}
 		for uid, entry in petInv do
 			if type(entry) == "table" and type(entry.id) == "string" then
-				local score = 0
-				if petItemMod then
-					local okItem, petObj = pcall(function()
-						if type(petItemMod) == "function" then
-							return petItemMod(entry.id, entry)
-						elseif type(petItemMod.From) == "function" then
-							return petItemMod.From(entry)
-						elseif type(petItemMod.new) == "function" then
-							return petItemMod.new(entry.id, entry)
-						end
-						return nil
-					end)
-					if okItem and petObj then
-						for _, methodName in { "GetStrength", "GetPower", "Strength" } do
-							if type(petObj[methodName]) == "function" then
-								local okS, sVal = pcall(petObj[methodName], petObj)
-								if okS and type(sVal) == "number" and sVal > 0 then
-									score = sVal
-									break
+				local pt = tonumber(entry.pt) or 0
+				local sh = entry.sh == true
+				local specKey = entry.id .. ":" .. tostring(pt) .. ":" .. (if sh then "1" else "0")
+				local score = cachedPetScoreBySpec[specKey]
+				if score == nil then
+					score = 0
+					if petItemMod then
+						local okItem, petObj = pcall(function()
+							if type(petItemMod) == "function" then
+								return petItemMod(entry.id, entry)
+							elseif type(petItemMod.From) == "function" then
+								return petItemMod.From(entry)
+							elseif type(petItemMod.new) == "function" then
+								return petItemMod.new(entry.id, entry)
+							end
+							return nil
+						end)
+						if okItem and petObj then
+							for _, methodName in { "GetStrength", "GetPower", "Strength" } do
+								if type(petObj[methodName]) == "function" then
+									local okS, sVal = pcall(petObj[methodName], petObj)
+									if okS and type(sVal) == "number" and sVal > 0 then
+										score = sVal
+										break
+									end
 								end
 							end
 						end
 					end
-				end
-				if score <= 0 then
-					local idLower = entry.id:lower()
-					local tierBase = 10
-					if string.find(idLower, "gargantuan", 1, true) then
-						tierBase = 1e15
-					elseif string.find(idLower, "titanic", 1, true) then
-						tierBase = 1e12
-					elseif string.find(idLower, "huge", 1, true) then
-						tierBase = 1e9
+					if score <= 0 then
+						local idLower = entry.id:lower()
+						local tierBase = 10
+						if string.find(idLower, "gargantuan", 1, true) then
+							tierBase = 1e15
+						elseif string.find(idLower, "titanic", 1, true) then
+							tierBase = 1e12
+						elseif string.find(idLower, "huge", 1, true) then
+							tierBase = 1e9
+						end
+						local mult = (if pt == 2 then 3 elseif pt == 1 then 1.5 else 1) * (if sh then 2 else 1)
+						score = tierBase * mult
 					end
-					local pt = tonumber(entry.pt) or 0
-					local mult = (if pt == 2 then 3 elseif pt == 1 then 1.5 else 1) * (if entry.sh == true then 2 else 1)
-					score = tierBase * mult
+					cachedPetScoreBySpec[specKey] = score
 				end
 				table.insert(list, {
 					uid = tostring(uid),
 					id = entry.id,
 					amount = math.max(1, tonumber(entry._am) or 1),
-					pt = tonumber(entry.pt) or 0,
-					sh = entry.sh == true,
+					pt = pt,
+					sh = sh,
 					score = score,
 				})
 			end
@@ -2433,22 +2562,30 @@ do
 				end
 			end
 		end
-		-- Disable noisy particle/beam visuals on crafting/merchant machines in ChristmasRng
+		-- Disable noisy particle/beam visuals on crafting/merchant machines in ChristmasRng (once per map instance)
 		local things = workspace:FindFirstChild("__THINGS")
 		local container = things and things:FindFirstChild("__INSTANCE_CONTAINER")
 		local active = container and container:FindFirstChild("Active")
 		local xmasActive = active and active:FindFirstChild(cfg.InstanceName)
-		if xmasActive then
-			for _, desc in xmasActive:GetDescendants() do
-				if desc:IsA("ParticleEmitter") or desc:IsA("Beam") or desc:IsA("Trail") then
-					local pName = if desc.Parent then desc.Parent.Name:lower() else ""
-					if matchesKeyword(pName, cfg.MachineVisualKeywords) then
-						pcall(function()
-							desc.Enabled = false
-						end)
+		if xmasActive and Cache.CleanedMachineVisualModel ~= xmasActive then
+			Cache.CleanedMachineVisualModel = xmasActive
+			task.spawn(function()
+				local descs = xmasActive:GetDescendants()
+				for i, desc in descs do
+					if State.Destroyed or not xmasActive.Parent then
+						return
+					end
+					if desc:IsA("ParticleEmitter") or desc:IsA("Beam") or desc:IsA("Trail") then
+						local pName = if desc.Parent then desc.Parent.Name:lower() else ""
+						if matchesKeyword(pName, cfg.MachineVisualKeywords) then
+							pcall(optDisable, desc)
+						end
+					end
+					if i % 200 == 0 then
+						task.wait()
 					end
 				end
-			end
+			end)
 		end
 	end
 
@@ -2512,6 +2649,18 @@ do
 	end
 
 	local popupHooked = {}
+	local dismissingGuis = {}
+	local function safeDismissPopup(gui)
+		if State.Destroyed or not gui or not gui.Parent or dismissingGuis[gui] then
+			return
+		end
+		dismissingGuis[gui] = true
+		pcall(dismissPopupGui, gui)
+		task.delay(0.15, function()
+			dismissingGuis[gui] = nil
+		end)
+	end
+
 	local function watchPopupGui(gui)
 		if not gui or isOwnHubGui(gui) or popupHooked[gui] then
 			return
@@ -2524,26 +2673,26 @@ do
 		popupHooked[gui] = true
 
 		if gui:IsA("ScreenGui") then
-			dismissPopupGui(gui)
+			task.defer(safeDismissPopup, gui)
 			table.insert(State.Conns, gui:GetPropertyChangedSignal("Enabled"):Connect(function()
 				if gui.Enabled and cfg.DisablePopups then
-					dismissPopupGui(gui)
+					task.defer(safeDismissPopup, gui)
 				end
 			end))
 			for _, child in gui:GetChildren() do
 				if child:IsA("GuiObject") then
 					table.insert(State.Conns, child:GetPropertyChangedSignal("Visible"):Connect(function()
 						if child.Visible and cfg.DisablePopups then
-							dismissPopupGui(gui)
+							task.defer(safeDismissPopup, gui)
 						end
 					end))
 				end
 			end
 		elseif gui:IsA("GuiObject") then
-			dismissPopupGui(gui)
+			task.defer(safeDismissPopup, gui)
 			table.insert(State.Conns, gui:GetPropertyChangedSignal("Visible"):Connect(function()
 				if gui.Visible and cfg.DisablePopups then
-					dismissPopupGui(gui)
+					task.defer(safeDismissPopup, gui)
 				end
 			end))
 		end
@@ -2559,29 +2708,13 @@ do
 		end
 		for _, child in playerGui:GetChildren() do
 			watchPopupGui(child)
-			dismissPopupGui(child)
 		end
 		table.insert(State.Conns, playerGui.ChildAdded:Connect(function(child)
 			if State.Destroyed or not cfg.DisablePopups then
 				return
 			end
 			watchPopupGui(child)
-			task.defer(dismissPopupGui, child)
-		end))
-		table.insert(State.Conns, playerGui.DescendantAdded:Connect(function(desc)
-			if State.Destroyed or not cfg.DisablePopups or isOwnHubGui(desc) then
-				return
-			end
-			if desc:IsA("TextLabel") then
-				local t = (desc.Text or ""):lower()
-				if string.find(t, "oops!", 1, true) or string.find(t, "in upgrades!", 1, true) then
-					local sg = desc:FindFirstAncestorOfClass("ScreenGui")
-					if sg then
-						watchPopupGui(sg)
-						dismissPopupGui(sg)
-					end
-				end
-			end
+			task.defer(safeDismissPopup, child)
 		end))
 	end
 
@@ -3374,7 +3507,7 @@ do
 	-- Auto-interact with Winter 2026 Event Pass Quest targets (only in unlocked zones, never interrupting chest breaking)
 	local lastQuestInteractAt = 0
 	local function interactPassQuestTargets()
-		if not cfg.AutoFarmPass or (os.clock() - lastQuestInteractAt) < 5.0 then
+		if not cfg.AutoFarmPass or (os.clock() - lastQuestInteractAt) < 15.0 then
 			return false
 		end
 		lastQuestInteractAt = os.clock()
@@ -3387,7 +3520,14 @@ do
 		end
 
 		local questKeywords = { "megapresent", "silverbell", "greenbell", "findelf" }
-		for _, desc in xmasActive:GetDescendants() do
+		local descs = xmasActive:GetDescendants()
+		for i, desc in descs do
+			if State.Destroyed then
+				return false
+			end
+			if i % 250 == 0 then
+				task.wait()
+			end
 			local nLower = desc.Name:lower()
 			local matched = false
 			for _, kw in questKeywords do
