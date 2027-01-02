@@ -191,11 +191,17 @@ local Config = {
 			"dicemerchant",
 			"dicetable",
 			"crafting",
+			"craft",
 			"halloween",
 			"sell",
 			"craftanim",
 			"dicecraft",
 			"potioncraft",
+			"shop",
+			"exclusiveshop",
+			"store",
+			"foreverpack",
+			"vending",
 		},
 
 		-- Auto Buy Dice (ChristmasRngDiceMerchant) & Craft/Use Best Dice (ChristmasRngDiceTable)
@@ -2182,47 +2188,51 @@ do
 		end
 	end
 
-	-- Instantly suppress all PS99 modal popups ("Oops!", "Unlock ... in Upgrades!", Message, Prompt, Alert, etc.)
+	-- Instantly suppress all PS99 modal popups ("Oops!", "Unlock ... in Upgrades!", Message, Prompt, Alert)
+	-- AND Crafting / Shop / Merchant GUIs whenever they try to open (never hides 3TC Hub GUIs)
 	local function dismissPopupGui(gui)
-		if State.Destroyed or not cfg.DisablePopups or not gui or isOwnHubGui(gui) then
+		if State.Destroyed or not gui or isOwnHubGui(gui) then
 			return false
 		end
-		local isNamedPopup = matchesKeyword(gui.Name, cfg.PopupGuiKeywords)
+		local isNamedPopup = cfg.DisablePopups and matchesKeyword(gui.Name, cfg.PopupGuiKeywords)
+		local isMachineOrShop = cfg.DisableCraftingSellVisuals and matchesKeyword(gui.Name, cfg.MachineVisualKeywords)
 		local hasOopsText = false
 		local okBtn = nil
 
-		for _, desc in gui:GetDescendants() do
-			if desc:IsA("TextLabel") then
-				local t = (desc.Text or ""):lower()
-				if string.find(t, "oops!", 1, true)
-					or string.find(t, "in upgrades!", 1, true)
-					or string.find(t, "unlock rng", 1, true)
-					or string.find(t, "not enough", 1, true)
-				then
-					hasOopsText = true
-				end
-			elseif desc:IsA("GuiButton") then
-				local bText = desc.Name:lower()
-				if desc:IsA("TextButton") then
-					bText ..= " " .. (desc.Text or ""):lower()
-				end
-				for _, ch in desc:GetChildren() do
-					if ch:IsA("TextLabel") then
-						bText ..= " " .. (ch.Text or ""):lower()
+		if cfg.DisablePopups and not isMachineOrShop then
+			for _, desc in gui:GetDescendants() do
+				if desc:IsA("TextLabel") then
+					local t = (desc.Text or ""):lower()
+					if string.find(t, "oops!", 1, true)
+						or string.find(t, "in upgrades!", 1, true)
+						or string.find(t, "unlock rng", 1, true)
+						or string.find(t, "not enough", 1, true)
+					then
+						hasOopsText = true
 					end
-				end
-				if bText == "ok!" or bText == "ok" or string.find(bText, "ok!", 1, true) or string.find(bText, "close", 1, true) then
-					okBtn = desc
+				elseif desc:IsA("GuiButton") then
+					local bText = desc.Name:lower()
+					if desc:IsA("TextButton") then
+						bText ..= " " .. (desc.Text or ""):lower()
+					end
+					for _, ch in desc:GetChildren() do
+						if ch:IsA("TextLabel") then
+							bText ..= " " .. (ch.Text or ""):lower()
+						end
+					end
+					if bText == "ok!" or bText == "ok" or string.find(bText, "ok!", 1, true) or string.find(bText, "close", 1, true) then
+						okBtn = desc
+					end
 				end
 			end
 		end
 
-		if not isNamedPopup and not hasOopsText then
+		if not isNamedPopup and not isMachineOrShop and not hasOopsText then
 			return false
 		end
 
-		-- Click Ok!/Close silently to clear PS99's internal modal state, then force-hide the GUI
-		if okBtn then
+		-- Click Ok!/Close silently on error/oops modals to clear PS99's internal modal state
+		if (isNamedPopup or hasOopsText) and okBtn then
 			pcall(Util.clickGuiButton, okBtn)
 		end
 		if gui:IsA("ScreenGui") then
