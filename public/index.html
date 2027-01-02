@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3TC Hub • PS99 Trackstat</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: rgba(15, 23, 42, 0.82);
+      --panel-2: rgba(30, 41, 59, 0.65);
+      --border: rgba(56, 189, 248, 0.22);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --gold: #fbbf24;
+      --green: #4ade80;
+      --purple: #c084fc;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.14), transparent 36%),
+        radial-gradient(circle at 88% 12%, rgba(168, 85, 247, 0.12), transparent 36%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 16px 20px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      backdrop-filter: blur(14px);
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.5px;
+      box-shadow: 0 6px 20px rgba(14, 165, 233, 0.35);
+    }
+    .brand h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand p {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    button, .btn-link {
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    button:hover, .btn-link:hover {
+      border-color: var(--cyan);
+      transform: translateY(-1px);
+    }
+    button.primary {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      border-color: transparent;
+      color: #fff;
+    }
+    button.danger {
+      border-color: rgba(248, 113, 113, 0.35);
+      color: #fca5a5;
+    }
+    .user-chip {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .banner {
+      display: none;
+      padding: 12px 16px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.4);
+      color: #fecaca;
+    }
+    .banner.show { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      backdrop-filter: blur(12px);
+    }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      backdrop-filter: blur(12px);
+      margin-bottom: 16px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .search-input {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      min-width: 210px;
+    }
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 10px 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      white-space: nowrap;
+    }
+    td {
+      padding: 12px 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+      vertical-align: middle;
+    }
+    tr:hover td {
+      background: rgba(56, 189, 248, 0.05);
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    .dot-online { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot-offline { background: var(--red); }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill-event { background: rgba(74, 222, 128, 0.14); color: var(--green); }
+    .pill-base { background: rgba(148, 163, 184, 0.15); color: var(--muted); }
+    .pill-huge { background: rgba(192, 132, 252, 0.16); color: var(--purple); }
+    .pill-titanic { background: rgba(251, 191, 36, 0.16); color: var(--gold); }
+    .pill-garg { background: rgba(248, 113, 113, 0.16); color: var(--red); }
+    .sub-line {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .progress-bar {
+      width: 90px;
+      height: 6px;
+      background: rgba(148, 163, 184, 0.2);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #38bdf8, #4ade80);
+    }
+    .drop-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .drop-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+    }
+    .drop-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .code-box {
+      background: #020617;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 10px;
+      padding: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: #bae6fd;
+      overflow-x: auto;
+      white-space: pre;
+      margin: 10px 0;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .cyan { color: var(--cyan); }
+    .gold { color: var(--gold); }
+    .green { color: var(--green); }
+    .purple { color: var(--purple); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-badge">3TC</div>
+        <div>
+          <h1>3TC Hub • PS99 Trackstat</h1>
+          <p>Live Pet Simulator 99 &amp; ChristmasRNG multi-account dashboard</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="userChip" class="user-chip">Guest Preview</span>
+        <button id="demoBtn" title="Send a sample PS99 snapshot to test live updates">Send Test Snapshot</button>
+        <button id="authBtn" class="primary">Sign in with Google</button>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="banner" role="alert">
+      <span id="errorText"></span>
+      <a id="openBrowserLink" class="btn-link" target="_blank" rel="noopener noreferrer" style="display:none;">Open in Browser to Sign In</a>
+    </div>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Active Accounts</div>
+        <div class="kpi-value" id="kpiAccounts">0</div>
+        <div class="kpi-sub" id="kpiOnlineSub">0 online in last 90s</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Diamonds</div>
+        <div class="kpi-value cyan" id="kpiDiamonds">0</div>
+        <div class="kpi-sub" id="kpiDiamondsRate">+0 / hr across accounts</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">ChristmasRNG Coins</div>
+        <div class="kpi-value gold" id="kpiEventCoins">0</div>
+        <div class="kpi-sub" id="kpiEventRate">+0 / hr across accounts</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Rare Pets</div>
+        <div class="kpi-value purple" id="kpiRares">0H • 0T • 0G</div>
+        <div class="kpi-sub" id="kpiPetsSub">0 total pets tracked</div>
+      </div>
+    </section>
+
+    <div class="layout">
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Tracked Roblox Accounts</div>
+            <input id="searchInput" class="search-input" type="search" placeholder="Filter username or status..." />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Diamonds</th>
+                  <th>XmasRNG Coins</th>
+                  <th>Rank / Zone</th>
+                  <th>Event (34)</th>
+                  <th>Rare Pets</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="accountsBody">
+                <tr>
+                  <td colspan="8" class="empty-state">
+                    Sign in with Google to link your Roblox script and stream live account stats here.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Connect Roblox Script</div>
+            <button id="rotateKeyBtn" style="padding:5px 10px;font-size:11px;">Rotate Key</button>
+          </div>
+          <p style="font-size:12px;color:var(--muted);">
+            Paste this into your executor to stream live PS99 &amp; ChristmasRNG stats directly to this dashboard:
+          </p>
+          <div id="luaSnippet" class="code-box">-- Sign in with Google to generate your personal ingest key</div>
+          <button id="copyLuaBtn" class="primary" style="width:100%;justify-content:center;">Copy Roblox Loadstring</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Recent Rare Drops</div>
+            <span class="sub-line" id="dropCountLabel">0 hits</span>
+          </div>
+          <div id="dropsList" class="drop-list">
+            <div class="empty-state" style="padding:18px 8px;">No Huge, Titanic, or Gargantuan drops recorded yet.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
+    import {
+      getFirestore,
+      collection,
+      doc,
+      query,
+      where,
+      onSnapshot,
+      deleteDoc
+    } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+
+    // Normalize 127.0.0.1 -> localhost for Firebase Auth compatibility
+    const standaloneUrl = new URL(window.location.href);
+    if (standaloneUrl.hostname === '127.0.0.1') {
+      standaloneUrl.hostname = 'localhost';
+      window.location.replace(standaloneUrl.toString());
+    }
+
+    const resCfg = await fetch('/firebase-applet-config.json');
+    const firebaseConfig = await resCfg.json();
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+    const OperationType = {
+      CREATE: 'create', UPDATE: 'update', DELETE: 'delete',
+      LIST: 'list', GET: 'get', WRITE: 'write',
+    };
+
+    function showError(msg, showOpenLink = false) {
+      const banner = document.getElementById('errorBanner');
+      const text = document.getElementById('errorText');
+      const link = document.getElementById('openBrowserLink');
+      text.textContent = msg;
+      banner.classList.add('show');
+      if (showOpenLink) {
+        link.href = standaloneUrl.toString();
+        link.style.display = 'inline-flex';
+      } else {
+        link.style.display = 'none';
+      }
+    }
+
+    function clearError() {
+      document.getElementById('errorBanner').classList.remove('show');
+    }
+
+    function handleFirestoreError(error, operationType, path) {
+      const u = auth.currentUser;
+      const errInfo = {
+        error: error instanceof Error ? error.message : String(error),
+        operationType,
+        path,
+        authInfo: {
+          userId: u?.uid || null,
+          email: u?.email || null,
+          emailVerified: u?.emailVerified ?? null,
+          isAnonymous: u?.isAnonymous ?? null,
+          tenantId: u?.tenantId || null,
+          providerInfo: u?.providerData?.map((p) => ({ providerId: p.providerId, email: p.email })) || [],
+        },
+      };
+      console.error('Firestore Error: ', JSON.stringify(errInfo));
+      showError(errInfo.error);
+    }
+
+    function fmtNum(n) {
+      const v = Number(n) || 0;
+      const sign = v < 0 ? '-' : '';
+      const a = Math.abs(v);
+      if (a >= 1e15) return `${sign}${(a / 1e15).toFixed(2)}Qa`;
+      if (a >= 1e12) return `${sign}${(a / 1e12).toFixed(2)}T`;
+      if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(2)}B`;
+      if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(2)}M`;
+      if (a >= 1e3) return `${sign}${(a / 1e3).toFixed(2)}K`;
+      return `${sign}${Math.round(a)}`;
+    }
+
+    function fmtSigned(n) {
+      const v = Number(n) || 0;
+      return v >= 0 ? `+${fmtNum(v)}` : fmtNum(v);
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    let currentUser = null;
+    let currentApiKey = '';
+    let accountsData = [];
+    let dropsData = [];
+    let unsubAccounts = null;
+    let unsubDrops = null;
+    let unsubKey = null;
+
+    function buildLuaSnippet(apiKey) {
+      const origin = window.location.origin;
+      const keyStr = apiKey || 'SIGN_IN_TO_GENERATE_KEY';
+      return `getgenv().TCHubPS99Trackstat = {
+\tEnabled = true,
+\tRefreshInterval = 2.0,
+\tUI = { Enabled = true },
+\tCustomEndpoint = {
+\t\tEnabled = true,
+\t\tUrl = "${origin}/api/ingest",
+\t\tInterval = 15,
+\t\tHeaders = { ["X-Trackstat-Key"] = "${keyStr}" },
+\t},
+}
+loadstring(game:HttpGet("https://raw.githubusercontent.com/ngghungtran0205/3ToCom-Hub/refs/heads/main/3ToCom%20Hub/Trackstat/PS99Trackstat.lua"))()`;
+    }
+
+    function renderSnippet() {
+      const box = document.getElementById('luaSnippet');
+      if (!currentUser) {
+        box.textContent = '-- Sign in with Google to generate your personal ingest key';
+        return;
+      }
+      box.textContent = buildLuaSnippet(currentApiKey);
+    }
+
+    function renderAll() {
+      const now = Date.now();
+      const filter = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+
+      const sorted = [...accountsData].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      const filtered = filter
+        ? sorted.filter((a) =>
+            (a.username || '').toLowerCase().includes(filter) ||
+            (a.doing || '').toLowerCase().includes(filter) ||
+            (a.bestZoneName || '').toLowerCase().includes(filter)
+          )
+        : sorted;
+
+      let onlineCount = 0;
+      let sumDiamonds = 0, sumDiamondsHr = 0;
+      let sumEvent = 0, sumEventHr = 0;
+      let sumH = 0, sumT = 0, sumG = 0, sumPets = 0;
+
+      for (const a of sorted) {
+        if (now - (a.updatedAt || 0) <= 90000) onlineCount++;
+        sumDiamonds += Number(a.diamonds) || 0;
+        sumDiamondsHr += Number(a.diamondsPerHour) || 0;
+        sumEvent += Number(a.eventCoins) || 0;
+        sumEventHr += Number(a.eventCoinsPerHour) || 0;
+        sumH += Number(a.huges) || 0;
+        sumT += Number(a.titanics) || 0;
+        sumG += Number(a.gargantuans) || 0;
+        sumPets += Number(a.totalPets) || 0;
+      }
+
+      document.getElementById('kpiAccounts').textContent = String(sorted.length);
+      document.getElementById('kpiOnlineSub').textContent = `${onlineCount} online in last 90s`;
+      document.getElementById('kpiDiamonds').textContent = fmtNum(sumDiamonds);
+      document.getElementById('kpiDiamondsRate').textContent = `${fmtSigned(sumDiamondsHr)} / hr across accounts`;
+      document.getElementById('kpiEventCoins').textContent = fmtNum(sumEvent);
+      document.getElementById('kpiEventRate').textContent = `${fmtSigned(sumEventHr)} / hr across accounts`;
+      document.getElementById('kpiRares').textContent = `${sumH}H • ${sumT}T • ${sumG}G`;
+      document.getElementById('kpiPetsSub').textContent = `${fmtNum(sumPets)} total pets tracked`;
+
+      const tbody = document.getElementById('accountsBody');
+      if (!currentUser) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">Sign in with Google to link your Roblox script and stream live account stats here.</td></tr>`;
+      } else if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No tracked accounts yet. Copy the Roblox script on the right or click <strong>Send Test Snapshot</strong>.</td></tr>`;
+      } else {
+        tbody.innerHTML = filtered.map((a) => {
+          const isOnline = now - (a.updatedAt || 0) <= 90000;
+          const pct = Math.min(100, Math.round(((a.eventOwnedCount || 0) / (a.eventTargetCount || 34)) * 100));
+          const rankTxt = a.maxRank > 0 ? `R${a.rank}/${a.maxRank}` : `R${a.rank || 0}`;
+          const rebTxt = a.maxRebirth > 0 ? `Reb ${a.rebirth}/${a.maxRebirth}` : `Reb ${a.rebirth || 0}`;
+          return `
+            <tr>
+              <td>
+                <div><span class="status-dot ${isOnline ? 'dot-online' : 'dot-offline'}"></span><strong>${escapeHtml(a.username)}</strong></div>
+                <div class="sub-line">${escapeHtml(a.uptimeText || '00:00:00')} • ${a.fps || 0} FPS • ${a.ping || 0}ms</div>
+              </td>
+              <td>
+                <div class="cyan"><strong>${fmtNum(a.diamonds)}</strong></div>
+                <div class="sub-line">${fmtSigned(a.diamondsDelta)} (${fmtNum(a.diamondsPerHour)}/hr)</div>
+              </td>
+              <td>
+                <div class="gold"><strong>${fmtNum(a.eventCoins)}</strong></div>
+                <div class="sub-line">${fmtSigned(a.eventCoinsDelta)} (${fmtNum(a.eventCoinsPerHour)}/hr)</div>
+              </td>
+              <td>
+                <div>${escapeHtml(rankTxt)} • ${escapeHtml(rebTxt)}</div>
+                <div class="sub-line">${a.unlockedZonesCount || 0} zones (${escapeHtml(a.bestZoneName || 'Unknown')})</div>
+              </td>
+              <td>
+                <div>${a.eventOwnedCount || 0} / ${a.eventTargetCount || 34}</div>
+                <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+              </td>
+              <td>
+                <span class="pill pill-huge">${a.huges || 0}H</span>
+                <span class="pill pill-titanic">${a.titanics || 0}T</span>
+                <span class="pill pill-garg">${a.gargantuans || 0}G</span>
+                <div class="sub-line">${escapeHtml(a.topRare || 'None')}</div>
+              </td>
+              <td>
+                <span class="pill ${a.inChristmasRng ? 'pill-event' : 'pill-base'}">${a.inChristmasRng ? 'ChristmasRNG' : 'Base World'}</span>
+                <div class="sub-line" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(a.doing)}">${escapeHtml(a.doing || 'Tracking')}</div>
+              </td>
+              <td>
+                <button class="danger" data-del-id="${escapeHtml(a.id)}" style="padding:4px 8px;font-size:11px;">Remove</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      const sortedDrops = [...dropsData].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 15);
+      document.getElementById('dropCountLabel').textContent = `${sortedDrops.length} hits`;
+      const dropsEl = document.getElementById('dropsList');
+      if (sortedDrops.length === 0) {
+        dropsEl.innerHTML = `<div class="empty-state" style="padding:18px 8px;">No Huge, Titanic, or Gargantuan drops recorded yet.</div>`;
+      } else {
+        dropsEl.innerHTML = sortedDrops.map((d) => {
+          const cls = d.tier === 'Gargantuan' ? 'pill-garg' : d.tier === 'Titanic' ? 'pill-titanic' : 'pill-huge';
+          const ts = d.createdAt ? new Date(d.createdAt).toLocaleTimeString() : '';
+          return `
+            <div class="drop-item">
+              <div class="drop-top">
+                <span class="pill ${cls}">${escapeHtml(d.tier || 'Huge')}</span>
+                <span class="sub-line">${escapeHtml(ts)}</span>
+              </div>
+              <div style="font-weight:700;font-size:13px;">${escapeHtml(d.label || d.petName)}</div>
+              <div class="sub-line">${escapeHtml(d.username)}</div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    async function doSignIn() {
+      clearError();
+      if (window.self !== window.top) {
+        showError('Sign-in popup may be blocked inside an embedded preview. Open the dashboard in a full browser tab to sign in.', true);
+      }
+      try {
+        await signInWithPopup(auth, new GoogleAuthProvider());
+      } catch (err) {
+        const code = err?.code || '';
+        const popupIssue = [
+          'auth/popup-blocked',
+          'auth/popup-closed-by-user',
+          'auth/cancelled-popup-request',
+          'auth/unauthorized-domain',
+        ].includes(code);
+        showError(`Sign-in failed (${code || err.message}).`, popupIssue || window.self !== window.top);
+      }
+    }
+
+    async function ensureApiKey(user) {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/key/regenerate', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new Error(data.error || 'Could not generate key');
+      }
+      const data = await resp.json();
+      currentApiKey = data.apiKey || '';
+      renderSnippet();
+    }
+
+    function detachListeners() {
+      if (unsubAccounts) { unsubAccounts(); unsubAccounts = null; }
+      if (unsubDrops) { unsubDrops(); unsubDrops = null; }
+      if (unsubKey) { unsubKey(); unsubKey = null; }
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      detachListeners();
+      currentUser = user;
+      accountsData = [];
+      dropsData = [];
+      currentApiKey = '';
+
+      const authBtn = document.getElementById('authBtn');
+      const userChip = document.getElementById('userChip');
+
+      if (!user) {
+        authBtn.textContent = 'Sign in with Google';
+        userChip.textContent = 'Guest Preview';
+        renderSnippet();
+        renderAll();
+        return;
+      }
+
+      authBtn.textContent = 'Sign out';
+      userChip.textContent = user.email || user.displayName || 'Signed In';
+
+      unsubKey = onSnapshot(
+        doc(db, 'trackstatKeys', user.uid),
+        (snap) => {
+          if (snap.exists() && snap.data().apiKey) {
+            currentApiKey = snap.data().apiKey;
+            renderSnippet();
+          } else {
+            ensureApiKey(user).catch((err) => showError(err.message));
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `trackstatKeys/${user.uid}`)
+      );
+
+      unsubAccounts = onSnapshot(
+        query(collection(db, 'accounts'), where('ownerId', '==', user.uid)),
+        (snap) => {
+          accountsData = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          renderAll();
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'accounts')
+      );
+
+      unsubDrops = onSnapshot(
+        query(collection(db, 'rareDrops'), where('ownerId', '==', user.uid)),
+        (snap) => {
+          dropsData = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          renderAll();
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'rareDrops')
+      );
+    });
+
+    document.getElementById('authBtn').addEventListener('click', async () => {
+      if (currentUser) {
+        await signOut(auth);
+      } else {
+        await doSignIn();
+      }
+    });
+
+    document.getElementById('rotateKeyBtn').addEventListener('click', async () => {
+      if (!currentUser) {
+        await doSignIn();
+        if (!auth.currentUser) return;
+      }
+      try {
+        await ensureApiKey(auth.currentUser);
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    document.getElementById('demoBtn').addEventListener('click', async () => {
+      if (!currentUser) {
+        await doSignIn();
+        if (!auth.currentUser) return;
+      }
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const resp = await fetch('/api/ingest/demo', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          throw new Error(data.error || 'Demo snapshot failed');
+        }
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    document.getElementById('copyLuaBtn').addEventListener('click', async () => {
+      if (!currentUser) {
+        await doSignIn();
+        if (!auth.currentUser) return;
+      }
+      await navigator.clipboard.writeText(buildLuaSnippet(currentApiKey));
+      const btn = document.getElementById('copyLuaBtn');
+      btn.textContent = 'Copied to Clipboard!';
+      setTimeout(() => { btn.textContent = 'Copy Roblox Loadstring'; }, 1600);
+    });
+
+    document.getElementById('searchInput').addEventListener('input', renderAll);
+
+    document.getElementById('accountsBody').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('[data-del-id]');
+      if (!btn || !currentUser) return;
+      const docId = btn.getAttribute('data-del-id');
+      try {
+        await deleteDoc(doc(db, 'accounts', docId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `accounts/${docId}`);
+      }
+    });
+
+    // Refresh online/offline badges every 15s
+    setInterval(renderAll, 15000);
+  </script>
+</body>
+</html>

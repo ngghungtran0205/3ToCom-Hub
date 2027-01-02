@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection trackstatKeys (ID: {uid}) -> ownerId: string (<= 128), apiKey: string (<= 128), createdAt: number, updatedAt: number
+// - Collection accounts (ID: {ownerId}_{accountKey}) -> ownerId: string (<= 128), accountKey: string (<= 128), username: string (<= 64), displayName: string (<= 64), uptimeText: string (<= 32), fps: number, ping: number, doing: string (<= 160), next: string (<= 160), diamonds/coins/eventCoins stats: number, progression & pet counts: number/string/bool, updatedAt: number
+// - Collection rareDrops (ID: auto) -> ownerId: string (<= 128), username: string (<= 64), petName: string (<= 100), tier: string (<= 32), label: string (<= 120), createdAt: number
+//
+// Access Matrix:
+// - trackstatKeys/{uid} -> get: owner (uid == request.auth.uid); list/create/update/delete: denied (server-managed via firebase-admin)
+// - accounts/{docId} -> get/list/delete: owner (resource.data.ownerId == request.auth.uid); create/update: denied (server-managed via firebase-admin)
+// - rareDrops/{dropId} -> get/list: owner (resource.data.ownerId == request.auth.uid); create/update/delete: denied (server-managed via firebase-admin)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /trackstatKeys/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /accounts/{docId} {
+      allow get, list: if isDocOwner();
+      allow create, update: if false;
+      allow delete: if isDocOwner();
+    }
+
+    match /rareDrops/{dropId} {
+      allow get, list: if isDocOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

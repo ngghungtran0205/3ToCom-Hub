@@ -1,0 +1,246 @@
+{
+  "entities": {
+    "TrackstatKey": {
+      "title": "Trackstat Ingest Key",
+      "description": "Per-user API key used by Roblox PS99Trackstat.lua to push live stats to the owner's dashboard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the key owner",
+          "maxLength": 128
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "Secret ingest token sent in X-Trackstat-Key header",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix timestamp in milliseconds when created"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix timestamp in milliseconds when last rotated"
+        }
+      },
+      "required": ["ownerId", "apiKey", "updatedAt"]
+    },
+    "TrackedAccount": {
+      "title": "Tracked PS99 Account",
+      "description": "Latest live Pet Simulator 99 and ChristmasRNG snapshot for a single Roblox account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the dashboard owner",
+          "maxLength": 128
+        },
+        "accountKey": {
+          "type": "string",
+          "description": "Unique account identifier (userId or username)",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "description": "Roblox username or masked display",
+          "maxLength": 64
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Roblox display name",
+          "maxLength": 64
+        },
+        "uptimeText": {
+          "type": "string",
+          "description": "Formatted session uptime HH:MM:SS",
+          "maxLength": 32
+        },
+        "fps": {
+          "type": "number",
+          "description": "Current client FPS"
+        },
+        "ping": {
+          "type": "number",
+          "description": "Current network ping in ms"
+        },
+        "doing": {
+          "type": "string",
+          "description": "Current automation action",
+          "maxLength": 160
+        },
+        "next": {
+          "type": "string",
+          "description": "Next planned automation action",
+          "maxLength": 160
+        },
+        "diamonds": {
+          "type": "number",
+          "description": "Current Diamonds balance"
+        },
+        "diamondsDelta": {
+          "type": "number",
+          "description": "Session Diamonds gained"
+        },
+        "diamondsPerHour": {
+          "type": "number",
+          "description": "Diamonds gained per hour"
+        },
+        "coins": {
+          "type": "number",
+          "description": "Current base world Coins balance"
+        },
+        "eventCoins": {
+          "type": "number",
+          "description": "Current ChristmasRNG Coins balance"
+        },
+        "eventCoinsDelta": {
+          "type": "number",
+          "description": "Session ChristmasRNG Coins gained"
+        },
+        "eventCoinsPerHour": {
+          "type": "number",
+          "description": "ChristmasRNG Coins gained per hour"
+        },
+        "rank": {
+          "type": "number",
+          "description": "Current PS99 Rank"
+        },
+        "maxRank": {
+          "type": "number",
+          "description": "Maximum PS99 Rank"
+        },
+        "rebirth": {
+          "type": "number",
+          "description": "Current PS99 Rebirth"
+        },
+        "maxRebirth": {
+          "type": "number",
+          "description": "Maximum PS99 Rebirth"
+        },
+        "unlockedZonesCount": {
+          "type": "number",
+          "description": "Number of unlocked base zones"
+        },
+        "bestZoneName": {
+          "type": "string",
+          "description": "Highest unlocked zone name",
+          "maxLength": 80
+        },
+        "inChristmasRng": {
+          "type": "boolean",
+          "description": "Whether the account is currently inside ChristmasRNG"
+        },
+        "eventZonesCount": {
+          "type": "number",
+          "description": "Unlocked ChristmasRNG instance zones"
+        },
+        "eventUpgradesCount": {
+          "type": "number",
+          "description": "Total ChristmasRNG event upgrade levels"
+        },
+        "totalPets": {
+          "type": "number",
+          "description": "Total pets in inventory"
+        },
+        "huges": {
+          "type": "number",
+          "description": "Total Huge pets"
+        },
+        "titanics": {
+          "type": "number",
+          "description": "Total Titanic pets"
+        },
+        "gargantuans": {
+          "type": "number",
+          "description": "Total Gargantuan pets"
+        },
+        "eventOwnedCount": {
+          "type": "number",
+          "description": "Owned unique ChristmasRNG event pets"
+        },
+        "eventTargetCount": {
+          "type": "number",
+          "description": "Total target ChristmasRNG event pets (34)"
+        },
+        "eggs": {
+          "type": "number",
+          "description": "Eggs in inventory"
+        },
+        "dice": {
+          "type": "number",
+          "description": "Dice in inventory"
+        },
+        "keys": {
+          "type": "number",
+          "description": "Keys in inventory"
+        },
+        "tickets": {
+          "type": "number",
+          "description": "Spinny Wheel Tickets in inventory"
+        },
+        "topRare": {
+          "type": "string",
+          "description": "Highest rarity pet label",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix timestamp in milliseconds of last ingest"
+        }
+      },
+      "required": ["ownerId", "accountKey", "username", "updatedAt"]
+    },
+    "RareDrop": {
+      "title": "Rare Pet Drop",
+      "description": "A newly rolled or hatched Huge, Titanic, or Gargantuan pet event.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "description": "Account username that received the drop",
+          "maxLength": 64
+        },
+        "petName": {
+          "type": "string",
+          "description": "Pet ID name",
+          "maxLength": 100
+        },
+        "tier": {
+          "type": "string",
+          "description": "Huge, Titanic, or Gargantuan",
+          "maxLength": 32
+        },
+        "label": {
+          "type": "string",
+          "description": "Formatted variant and pet name",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix timestamp in milliseconds"
+        }
+      },
+      "required": ["ownerId", "username", "petName", "tier", "label", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/trackstatKeys/{uid}": {
+      "schema": "TrackstatKey",
+      "description": "Stores each signed-in user's secret Roblox ingest key."
+    },
+    "/accounts/{docId}": {
+      "schema": "TrackedAccount",
+      "description": "Stores the latest live PS99 & ChristmasRNG stats per tracked Roblox account."
+    },
+    "/rareDrops/{dropId}": {
+      "schema": "RareDrop",
+      "description": "Stores newly acquired Huge, Titanic, and Gargantuan drop notifications."
+    }
+  }
+}
