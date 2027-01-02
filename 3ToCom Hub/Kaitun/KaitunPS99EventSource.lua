@@ -35,7 +35,9 @@ local Config = {
 	TargetFps = 60,
 	AutoBoostFPS = true,
 	HideOtherPlayers = true, -- hides other players' characters/effects for higher FPS
-	Disable3DRendering = false, -- true = ultra-low GPU AFK
+	HidePets = true, -- hides 3D pet models in __THINGS.Pets (huge FPS boost, remotes still work)
+	HideOrbsAndLoot = true, -- hides 3D orb/lootbag visuals in __THINGS.Orbs & Lootbags (remotes still collect)
+	Disable3DRendering = false, -- true = 0% GPU Ultra-AFK mode (can also toggle live via 3D: ON/OFF button)
 	ShowStatusGui = true,
 	Debug = false,
 
@@ -919,6 +921,48 @@ do
 		btnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		btnStroke.Parent = toggleBtn
 
+		-- Top-right 3D Rendering (Ultra-AFK 0% GPU) Toggle Button
+		State.Render3DEnabled = not Config.Disable3DRendering
+		local renderBtn = Instance.new("TextButton")
+		renderBtn.Name = "Render3DToggleButton"
+		renderBtn.AnchorPoint = Vector2.new(1, 0)
+		renderBtn.Position = UDim2.new(1, -156, 0, 20)
+		renderBtn.Size = UDim2.fromOffset(118, 40)
+		renderBtn.AutoButtonColor = false
+		renderBtn.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
+		renderBtn.BackgroundTransparency = 0.08
+		renderBtn.Font = Enum.Font.GothamBold
+		renderBtn.Text = if State.Render3DEnabled then "3D: ON" else "3D: OFF"
+		renderBtn.TextSize = 14
+		renderBtn.TextColor3 = if State.Render3DEnabled then Color3.fromRGB(165, 172, 184) else Color3.fromRGB(130, 245, 185)
+		renderBtn.ZIndex = 10
+		renderBtn.Parent = gui
+
+		local rCorner = Instance.new("UICorner")
+		rCorner.CornerRadius = UDim.new(0, 8)
+		rCorner.Parent = renderBtn
+
+		local rStroke = Instance.new("UIStroke")
+		rStroke.Color = Color3.fromRGB(72, 78, 92)
+		rStroke.Thickness = 1
+		rStroke.Transparency = 0.35
+		rStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		rStroke.Parent = renderBtn
+
+		local function applyRender3D(enabled)
+			State.Render3DEnabled = enabled and true or false
+			pcall(function()
+				RunService:Set3dRenderingEnabled(State.Render3DEnabled)
+			end)
+			renderBtn.Text = if State.Render3DEnabled then "3D: ON" else "3D: OFF"
+			renderBtn.TextColor3 = if State.Render3DEnabled then Color3.fromRGB(165, 172, 184) else Color3.fromRGB(130, 245, 185)
+		end
+
+		Util.trackConn(renderBtn.MouseButton1Click:Connect(function()
+			applyRender3D(not State.Render3DEnabled)
+		end))
+		Status._applyRender3D = applyRender3D
+
 		local tweenInfo = TweenInfo.new(oCfg.TweenDuration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		local function playTween(target, props)
 			local tw = TweenService:Create(target, tweenInfo, props)
@@ -1258,6 +1302,77 @@ local function boostFps()
 		end
 	end)
 
+	-- PS99 __THINGS heavy-entity visual hider (hides 3D Pets, Orbs & Lootbags via LocalTransparencyModifier = 1; remotes keep working)
+	local function hideEntityInst(inst)
+		if not inst or not inst.Parent then
+			return
+		end
+		if inst:IsA("BasePart") then
+			pcall(optHideOtherCharPart, inst)
+		elseif inst:IsA("ParticleEmitter") then
+			pcall(optParticle, inst)
+		elseif inst:IsA("Trail") or inst:IsA("Beam") or inst:IsA("Highlight")
+			or inst:IsA("PointLight") or inst:IsA("SpotLight") or inst:IsA("SurfaceLight")
+			or inst:IsA("BillboardGui") or inst:IsA("SurfaceGui")
+		then
+			pcall(optDisable, inst)
+		elseif inst:IsA("Decal") or inst:IsA("Texture") then
+			pcall(optDecal, inst)
+		end
+	end
+
+	local hiddenQueue = {}
+	local MAX_HIDDEN_QUEUE = 2000
+	local function watchHeavyFolder(folder)
+		if not folder then
+			return
+		end
+		task.spawn(function()
+			local descs = folder:GetDescendants()
+			for i, inst in descs do
+				if State.Destroyed or not folder.Parent then
+					return
+				end
+				hideEntityInst(inst)
+				if i % 100 == 0 then
+					task.wait()
+				end
+			end
+		end)
+		Util.trackConn(folder.DescendantAdded:Connect(function(inst)
+			if State.Destroyed then
+				return
+			end
+			if #hiddenQueue < MAX_HIDDEN_QUEUE then
+				table.insert(hiddenQueue, inst)
+			end
+		end))
+	end
+
+	task.spawn(function()
+		local things = workspace:FindFirstChild("__THINGS") or workspace:WaitForChild("__THINGS", 15)
+		if State.Destroyed or not things then
+			return
+		end
+		if Config.HidePets then
+			watchHeavyFolder(things:FindFirstChild("Pets"))
+		end
+		if Config.HideOrbsAndLoot then
+			watchHeavyFolder(things:FindFirstChild("Orbs"))
+			watchHeavyFolder(things:FindFirstChild("Lootbags"))
+		end
+		Util.trackConn(things.ChildAdded:Connect(function(child)
+			if State.Destroyed then
+				return
+			end
+			if Config.HidePets and child.Name == "Pets" then
+				watchHeavyFolder(child)
+			elseif Config.HideOrbsAndLoot and (child.Name == "Orbs" or child.Name == "Lootbags") then
+				watchHeavyFolder(child)
+			end
+		end))
+	end)
+
 	-- Batched queue for newly spawned instances (prevents DescendantAdded spam & C-stack/GC crashes)
 	local pendingQueue = {}
 	local MAX_QUEUE = 1500
@@ -1281,7 +1396,6 @@ local function boostFps()
 						optimizeInst(inst)
 					end
 				end
-				-- Compact remaining items
 				if batch >= count then
 					table.clear(pendingQueue)
 				else
@@ -1292,9 +1406,30 @@ local function boostFps()
 					end
 				end
 			end
+
+			local hCount = #hiddenQueue
+			if hCount > 0 then
+				local hBatch = math.min(hCount, 100)
+				for i = 1, hBatch do
+					local inst = hiddenQueue[i]
+					if inst then
+						hideEntityInst(inst)
+					end
+				end
+				if hBatch >= hCount then
+					table.clear(hiddenQueue)
+				else
+					local remaining = hCount - hBatch
+					table.move(hiddenQueue, hBatch + 1, hCount, 1)
+					for i = remaining + 1, hCount do
+						hiddenQueue[i] = nil
+					end
+				end
+			end
 			task.wait(0.15)
 		end
 		table.clear(pendingQueue)
+		table.clear(hiddenQueue)
 	end)
 end
 
@@ -4356,7 +4491,7 @@ local function destroyAll()
 		activeMoveTween = nil
 	end
 	Status.destroy()
-	if Config.Disable3DRendering then
+	if Config.Disable3DRendering or State.Render3DEnabled == false then
 		pcall(RunService.Set3dRenderingEnabled, RunService, true)
 	end
 	for _, conn in State.Conns do
@@ -4417,6 +4552,15 @@ end)
 local api = {
 	Config = Config,
 	BoostFPS = boostFps,
+	SetFpsCap = applyFpsCap,
+	Set3DRendering = function(enabled)
+		if Status._applyRender3D then
+			Status._applyRender3D(enabled)
+		else
+			State.Render3DEnabled = enabled and true or false
+			pcall(RunService.Set3dRenderingEnabled, RunService, State.Render3DEnabled)
+		end
+	end,
 	SetOverlayEnabled = Status.setEnabled,
 	ToggleOverlay = Status.toggle,
 	IsOverlayEnabled = Status.isEnabled,
